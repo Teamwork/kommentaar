@@ -296,7 +296,9 @@ Supported parameters:
                       useful for numeric parameters).
 - `schema: path`    – use a JSON schema file (as JSON as YAML) to describe this
                       parameter, ignoring the Kommentaar directives for it. The
-                      path is relative to the file in which it's found.
+                      path is relative to the file in which it's found. A
+                      `$ref` in the file names a type as `#/definitions/pkg.T`,
+                      `#/components/schemas/pkg.T` or `pkg.T`.
 - `oneof: t1 t2 ..`  – the value matches **exactly one** of these types. Use for
                       a field that is genuinely a union, such as a Go `any`
                       holding a string for one variant and a number for another.
