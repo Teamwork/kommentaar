@@ -209,7 +209,7 @@ type pkgResult struct {
 	err error
 }
 
-// resolvePackageWithFallback resolves a package with vendor-aware lookup,
+// resolveWithFallback resolves a package with vendor-aware lookup,
 // falling back to build.IgnoreVendor, and caches both success and failure.
 func (s *typeSource) resolveWithFallback(pkgPath string) (*build.Package, error) {
 	if v, ok := s.pkgs.Load(pkgPath); ok {
