@@ -784,11 +784,9 @@ func findTypeIdent(typ ast.Expr, curPkg string) (*ast.Ident, string, error) {
 	return se.Sel, pkgSel.Name, nil
 }
 
-// resolveMap fills p with an `object` schema describing a Go map. Where we can
-// identify the value type it's attached as `additionalProperties`; otherwise p
-// is left as an open object (what Swagger 2 gives us in the absence of better
-// information). Slice value types are handled explicitly so that e.g.
-// `map[K][]T` doesn't lose its element type.
+// resolveMap fills p with an `object` schema describing a Go map, with the
+// schema of its value type as `additionalProperties`. An `any` value, or a
+// value type that cannot be resolved, leaves p as an open object.
 func resolveMap(
 	prog *Program,
 	tagName string,
@@ -800,249 +798,85 @@ func resolveMap(
 ) error {
 	p.Type = "object"
 
-	switch v := dropTypePointers(typ.Value).(type) {
-	case *ast.ArrayType:
-		items := &Schema{Type: "array"}
-		if err := resolveArray(prog, tagName, ref, pkg, items, v.Elt, false, generics); err != nil {
-			return fmt.Errorf("resolveMap resolveArray: %v", err)
-		}
-		p.AdditionalProperties = items
+	v := dropTypePointers(typ.Value)
+	if id, ok := v.(*ast.Ident); ok && id.Name == "any" && generics[id.Name] == "" {
 		return nil
-	case *ast.MapType:
-		inner := &Schema{}
-		if err := resolveMap(prog, tagName, ref, pkg, inner, v, generics); err != nil {
-			return fmt.Errorf("resolveMap nested: %v", err)
-		}
-		p.AdditionalProperties = inner
+	}
+	if isInterface(v) {
 		return nil
 	}
 
-	vtyp, vpkg, err := findTypeIdent(typ.Value, pkg)
+	valRef := ref
+	valRef.Package = pkg
+	val, err := typeToSchema(prog, tagName, valRef, v, generics, &Schema{})
 	if err != nil {
-		dbg("ERR FOUND MapType: %s", err.Error())
-		return nil
-	}
-	if resolved := generics[vtyp.Name]; resolved != "" {
-		if dotIdx := strings.LastIndex(resolved, "."); dotIdx >= 0 {
-			vpkg, resolved = resolved[:dotIdx], resolved[dotIdx+1:]
+		switch v.(type) {
+		case *ast.ArrayType, *ast.MapType:
+			return fmt.Errorf("resolveMap: %v", err)
 		}
-		vtyp = &ast.Ident{Name: resolved}
-	}
-	if isPrimitive(JSONSchemaType(vtyp.Name)) {
-		if vtyp.Name != "any" {
-			p.AdditionalProperties = &Schema{Type: JSONSchemaType(vtyp.Name)}
-		}
+		dbg("resolveMap: could not resolve the value type: %v", err)
 		return nil
 	}
-
-	ts, _, importPath, err := prog.types.findType(ref.File, vpkg, vtyp.Name)
-	if err != nil {
-		dbg("ERR, Could not find additionalProperties: %s", err.Error())
-		return nil
-	}
-
-	if arr, ok := ts.Type.(*ast.ArrayType); ok {
-		if !strings.HasSuffix(importPath, vpkg) { // import alias
-			vpkg = importPath
-		}
-		items := &Schema{Type: "array"}
-		if err := resolveArray(prog, tagName, ref, vpkg, items, arr.Elt, false, generics); err != nil {
-			return fmt.Errorf("resolveMap resolveArray: %v", err)
-		}
-		p.AdditionalProperties = items
-		return nil
-	}
-
-	vref, err := GetReference(prog, ref.Context, false, importPath+"."+vtyp.Name, ref.File)
-	if err != nil {
-		dbg("ERR, Could not find additionalProperties Reference: %s", err.Error())
-		return nil
-	}
-	p.AdditionalProperties = &Schema{Reference: vref.Lookup}
+	p.AdditionalProperties = val
 	return nil
 }
 
+// resolveArray fills p with the items of an array of elt, which is written in
+// the file of ref and in package pkg. isEnum gives the items the enum values of
+// a named element type.
 func resolveArray(
 	prog *Program,
 	tagName string,
 	ref Reference,
 	pkg string,
 	p *Schema,
-	typ ast.Expr,
+	elt ast.Expr,
 	isEnum bool,
 	generics map[string]string,
 ) error {
-	asw := typ
+	elt = dropTypePointers(elt)
 
-	var name *ast.Ident
-	// importPath, when set, is the fully-qualified import path of the element
-	// type; used to retry map-types lookups with the full-path key.
-	var importPath string
-	var elem *ast.TypeSpec
+	// Map []byte to string.
+	if id, ok := elt.(*ast.Ident); ok && id.Name == "byte" && generics[id.Name] == "" {
+		p.Items = nil
+		p.Type = "string"
+		return nil
+	}
 
-arrayStart:
-	switch typ := asw.(type) {
+	// An enum on the array is an enum of its items.
+	items := &Schema{Enum: p.Enum}
+	p.Enum = nil
 
-	// Ignore *
-	case *ast.StarExpr:
-		asw = typ.X
-		goto arrayStart
+	elemRef := ref
+	elemRef.Package = pkg
+	items, err := typeToSchema(prog, tagName, elemRef, elt, generics, items)
+	if err != nil {
+		return err
+	}
+	p.Items = items
 
-	// Simple identifier: "string", "myCustomType".
+	if !isEnum || len(items.Enum) > 0 || !isPrimitive(items.Type) {
+		return nil
+	}
+	var enumPkg, enumName string
+	switch e := elt.(type) {
 	case *ast.Ident:
-
-		dbg("resolveArray: ident: %#v in %#v", typ.Name, pkg)
-
-		if resolved := generics[typ.Name]; resolved != "" && resolved != typ.Name {
-			if dotIdx := strings.LastIndex(resolved, "."); dotIdx >= 0 {
-				asw = &ast.SelectorExpr{
-					X:   &ast.Ident{Name: resolved[:dotIdx]},
-					Sel: &ast.Ident{Name: resolved[dotIdx+1:]},
-				}
-			} else {
-				asw = &ast.Ident{Name: resolved}
-			}
-			goto arrayStart
-		}
-
-		p.Items = &Schema{Type: JSONSchemaType(typ.Name)}
-
-		// Generally an item is an enum rather than the array itself
-		if len(p.Enum) > 0 {
-			p.Items.Enum = p.Enum
-			p.Enum = nil
-		}
-
-		// Map []byte to []string.
-		if typ.Name == "byte" {
-			p.Items = nil
-			p.Type = "string"
-			return nil
-		}
-
-		// Only list primitives as type.
-		if isPrimitive(p.Items.Type) {
-			return nil
-		}
-
-		// Rest is assumed to be a custom type, and references with $ref after
-		// the switch. Resolve pkg the same way as the selector case below.
-		p.Items.Type = ""
-		name = typ
-		if ts, _, resolved, err := prog.types.findType(ref.File, pkg, typ.Name); err == nil {
-			elem, importPath = ts, resolved
-		} else {
-			importPath = pkg
-		}
-
-	// "pkg.foo"
+		enumPkg, enumName = pkg, e.Name
 	case *ast.SelectorExpr:
-
-		dbg("resolveArray: selector: %#v -> %#v", typ.X, typ.Sel)
-
-		pkgSel, ok := typ.X.(*ast.Ident)
+		x, ok := e.X.(*ast.Ident)
 		if !ok {
-			return fmt.Errorf("typ.X is not ast.Ident: %#v", typ.X)
-		}
-		pkg = pkgSel.Name
-		name = typ.Sel
-
-		// handle import aliases
-		ts, _, resolved, err := prog.types.findType(ref.File, pkg, name.Name)
-		if err != nil {
-			return fmt.Errorf("resolveArray: findType: %v", err)
-		}
-		elem, importPath = ts, resolved
-		if !strings.HasSuffix(resolved, pkg) {
-			pkg = resolved
-		}
-
-	case *ast.ArrayType:
-		items := &Schema{Type: "array", Enum: p.Enum}
-		p.Enum = nil
-		p.Items = items
-		return resolveArray(prog, tagName, ref, pkg, items, typ.Elt, isEnum, generics)
-
-	case *ast.MapType:
-		p.Items = &Schema{}
-		return resolveMap(prog, tagName, ref, pkg, p.Items, typ, generics)
-
-	case *ast.InterfaceType:
-		p.Items = &Schema{}
-		return nil
-
-	case *ast.StructType, *ast.IndexExpr, *ast.IndexListExpr:
-		elemRef := ref
-		elemRef.Package = pkg
-		items, err := fieldToSchema(prog, "", tagName, elemRef, &ast.Field{Type: typ}, generics)
-		if err != nil {
-			return err
-		}
-		p.Items = items
-		return nil
-
-	default:
-		return fmt.Errorf("fieldToSchema: unknown array type: %T", typ)
-	}
-
-	// Honor map-types config for slice elements. Try the pkg-qualified
-	// lookup first, then the fully-qualified form, so both short keys
-	// like `view.Date` and fully-qualified keys match.
-	lookup := pkg + "." + name.Name
-	fullLookup := importPath + "." + name.Name
-	for _, key := range []string{lookup, fullLookup} {
-		if key == "." {
-			continue
-		}
-		if mt, mf := MapType(prog, key); mt != "" {
-			items := &Schema{Type: JSONSchemaType(mt)}
-			if mf != "" {
-				items.Format = mf
-			}
-			p.Items = items
 			return nil
 		}
-	}
-
-	// Check if the type resolves to a Go primitive.
-	t, err := getTypeInfo(prog, lookup, ref.File)
-	if err != nil {
-		return err
-	}
-	if t != "" && isPrimitive(t) {
-		if p.Items == nil {
-			p.Items = &Schema{}
-		}
-		p.Items.Type = t
-		if isEnum && len(p.Items.Enum) == 0 {
-			if variations, err := getEnumVariations(prog, ref.File, pkg, name.Name); len(variations) > 0 {
-				p.Items.Enum = variations
-			} else if err != nil {
-				return err
-			}
-		}
+		enumPkg, enumName = x.Name, e.Sel.Name
+	default:
 		return nil
 	}
-
-	// A named slice element, such as bars in []bars, gives an array of
-	// arrays.
-	if elem != nil {
-		if arr, ok := elem.Type.(*ast.ArrayType); ok {
-			items := &Schema{Type: "array"}
-			if p.Items != nil {
-				items.Enum = p.Items.Enum
-			}
-			p.Items = items
-			return resolveArray(prog, tagName, ref, pkg, items, arr.Elt, isEnum, generics)
-		}
+	variations, err := getEnumVariations(prog, ref.File, enumPkg, enumName)
+	if len(variations) > 0 {
+		items.Enum = variations
+		return nil
 	}
-
-	eref, err := GetReference(prog, ref.Context, false, importPath+"."+name.Name, ref.File)
-	if err != nil {
-		return err
-	}
-	p.Items = &Schema{Reference: eref.Lookup}
-	return nil
+	return err
 }
 
 // parseCompositionTypes reads the space-separated type list of a {oneof: ...} or

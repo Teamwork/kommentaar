@@ -1,0 +1,28 @@
+swagger: "2.0"
+info:
+  title: x
+  version: x
+consumes:
+  - application/json
+produces:
+  - application/json
+paths:
+  /path:
+    get:
+      operationId: GET_path
+      produces:
+        - application/json
+      responses:
+        200:
+          description: 200 OK
+          schema:
+            $ref: '#/definitions/map-named-value.resp'
+definitions:
+  map-named-value.resp:
+    title: resp
+    type: object
+    properties:
+      states:
+        type: object
+        additionalProperties:
+          type: string

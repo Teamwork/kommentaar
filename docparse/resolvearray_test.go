@@ -17,11 +17,11 @@ func TestResolveArrayElements(t *testing.T) {
 			Type: "array", Items: &Schema{Reference: "elem.item"}}}},
 		"nestedEnum": {want: &Schema{Type: "array", Items: &Schema{
 			Type: "array", Items: &Schema{Type: "string", Enum: []string{"x", "y"}}}}},
-		"nestedChan": {wantErr: "unknown array type: *ast.ChanType"},
+		"nestedChan": {wantErr: "unknown type: *ast.ChanType"},
 
 		"mapRef": {want: &Schema{Type: "array", Items: &Schema{
 			Type: "object", AdditionalProperties: &Schema{Reference: "elem.item"}}}},
-		"mapChan": {wantErr: "resolveMap resolveArray: fieldToSchema: unknown array type: *ast.ChanType"},
+		"mapChan": {wantErr: "resolveMap: fieldToSchema: unknown type: *ast.ChanType"},
 
 		"box": {want: &Schema{Type: "array", Items: &Schema{Type: "object", Properties: map[string]*Schema{
 			"v": {Reference: "elem.item"},
@@ -46,7 +46,7 @@ func TestResolveArrayElements(t *testing.T) {
 		}}}},
 		"anonChan": {wantErr: "anon struct: fieldToSchema: unknown type: *ast.ChanType"},
 
-		"ch": {wantErr: "unknown array type: *ast.ChanType"},
+		"ch": {wantErr: "unknown type: *ast.ChanType"},
 	}
 
 	useTestdataGOPATH(t)
