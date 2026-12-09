@@ -638,89 +638,12 @@ func explicitRequired(fields []Param, tagName string) []string {
 }
 
 func findNested(prog *Program, context string, isEmbed bool, f *ast.Field, filePath, pkg string) (string, error) {
-	var name *ast.Ident
-
-	sw := f.Type
-start:
-	switch typ := sw.(type) {
-
-	// Pointer type; we don't really care about this for now, so just read over
-	// it.
-	case *ast.StarExpr:
-		sw = typ.X
-		goto start
-
-	// Simple identifiers such as "string", "int", "MyType", etc.
-	case *ast.Ident:
-		if !goutil.PredeclaredType(typ.Name) {
-			name = typ
-		}
-
-	// An expression followed by a selector, e.g. "pkg.foo"
-	case *ast.SelectorExpr:
-		pkgSel, ok := typ.X.(*ast.Ident)
-		if !ok {
-			return "", fmt.Errorf("typ.X is not ast.Ident: %#v", typ.X)
-		}
-		name = typ.Sel
-		pkg = pkgSel.Name
-
-	// Array and slices.
-	case *ast.ArrayType:
-		asw := typ.Elt
-
-	arrayStart:
-		switch elementType := asw.(type) {
-
-		// Ignore *
-		case *ast.StarExpr:
-			asw = elementType.X
-			goto arrayStart
-
-		// Simple identifier
-		case *ast.Ident:
-			if !goutil.PredeclaredType(elementType.Name) {
-				name = elementType
-			}
-
-		// "pkg.foo"
-		case *ast.SelectorExpr:
-			pkgSel, ok := elementType.X.(*ast.Ident)
-			if !ok {
-				return "", fmt.Errorf("elementType.X is not ast.Ident: %#v",
-					elementType.X)
-			}
-			name = elementType.Sel
-			pkg = pkgSel.Name
-		}
-
-	case *ast.MapType:
-		msw := typ.Value
-
-	mapStart: // I feel dirty doing this...  :/
-		switch elementType := msw.(type) {
-
-		// Ignore *
-		case *ast.StarExpr:
-			msw = elementType.X
-			goto mapStart
-
-		// Simple identifier
-		case *ast.Ident:
-			if !goutil.PredeclaredType(elementType.Name) {
-				name = elementType
-			}
-
-		// "pkg.foo"
-		case *ast.SelectorExpr:
-			pkgSel, ok := elementType.X.(*ast.Ident)
-			if !ok {
-				return "", fmt.Errorf("elementType.X is not ast.Ident: %#v",
-					elementType.X)
-			}
-			name = elementType.Sel
-			pkg = pkgSel.Name
-		}
+	name, sel, err := namedType(f.Type)
+	if err != nil {
+		return "", err
+	}
+	if sel != "" {
+		pkg = sel
 	}
 
 	if name == nil {
@@ -796,4 +719,35 @@ func ParseLookup(lookup string, filePath string) (name, pkg string) {
 
 	// Current package: Foo
 	return lookup, path.Dir(filePath)
+}
+
+// namedType gives the named type in x, through pointers, a slice element or
+// the value of a map, with its package name when x selects one. It gives nil
+// for a predeclared type or any other type.
+func namedType(x ast.Expr) (name *ast.Ident, pkg string, err error) {
+	x = dropTypePointers(x)
+	switch typ := x.(type) {
+	case *ast.ArrayType:
+		return identOrSelector(dropTypePointers(typ.Elt))
+	case *ast.MapType:
+		return identOrSelector(dropTypePointers(typ.Value))
+	}
+	return identOrSelector(x)
+}
+
+func identOrSelector(x ast.Expr) (name *ast.Ident, pkg string, err error) {
+	switch typ := x.(type) {
+	case *ast.Ident:
+		if goutil.PredeclaredType(typ.Name) {
+			return nil, "", nil
+		}
+		return typ, "", nil
+	case *ast.SelectorExpr:
+		pkgSel, ok := typ.X.(*ast.Ident)
+		if !ok {
+			return nil, "", fmt.Errorf("typ.X is not ast.Ident: %#v", typ.X)
+		}
+		return typ.Sel, pkgSel.Name, nil
+	}
+	return nil, "", nil
 }
