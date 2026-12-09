@@ -1,6 +1,7 @@
 package docparse
 
 import (
+	"go/build"
 	"io"
 	"os"
 	"os/exec"
@@ -30,6 +31,36 @@ func TestExampleDir(t *testing.T) {
 	err := FindComments(os.Stdout, prog)
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestFindCommentsImportsNoPackage(t *testing.T) {
+	resolvedPkgCache.Clear()
+	astFileCache.Clear()
+	declsCache = make(map[string][]declCache)
+
+	var imported []string
+	orig := importPackage
+	importPackage = func(path string, mode build.ImportMode) (*build.Package, error) {
+		// go/build runs go list for any path that is not a directory or in GOROOT.
+		std, _ := os.Stat(filepath.Join(build.Default.GOROOT, "src", path))
+		if !filepath.IsAbs(path) && !strings.HasPrefix(path, ".") && std == nil {
+			imported = append(imported, path)
+		}
+		return orig(path, mode)
+	}
+	defer func() { importPackage = orig }()
+
+	prog := NewProgram(false)
+	prog.Config.Packages = []string{"../example"}
+	prog.Config.StructTag = "json"
+	prog.Config.Output = func(io.Writer, *Program) error { return nil }
+	if err := FindComments(io.Discard, prog); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(imported) > 0 {
+		t.Errorf("go/build imported %q; want every package from go/packages", imported)
 	}
 }
 

@@ -333,6 +333,8 @@ type pkgResult struct {
 
 var resolvedPkgCache sync.Map // key: string, value: pkgResult
 
+var importPackage = goutil.ResolvePackage
+
 // resolvePackageWithFallback resolves a package with vendor-aware lookup,
 // falling back to build.IgnoreVendor, and caches both success and failure.
 func resolvePackageWithFallback(pkgPath string) (*build.Package, error) {
@@ -340,9 +342,9 @@ func resolvePackageWithFallback(pkgPath string) (*build.Package, error) {
 		r := v.(pkgResult)
 		return r.pkg, r.err
 	}
-	pkg, err := goutil.ResolvePackage(pkgPath, 0)
+	pkg, err := importPackage(pkgPath, 0)
 	if err != nil {
-		if pkg2, err2 := goutil.ResolvePackage(pkgPath, build.IgnoreVendor); err2 == nil {
+		if pkg2, err2 := importPackage(pkgPath, build.IgnoreVendor); err2 == nil {
 			resolvedPkgCache.Store(pkgPath, pkgResult{pkg: pkg2})
 			return pkg2, nil
 		} else {
@@ -358,6 +360,18 @@ func resolvePackage(currentFile, pkgPath string) (
 	resolvedPath string, pkg *build.Package, err error,
 ) {
 	resolvedPath = pkgPath
+
+	// go/build runs go list for each lookup, and an import name such as
+	// "viewtask" never resolves as a path, so try the file's imports first.
+	if currentFile != "" && !strings.Contains(pkgPath, "/") {
+		r, rerr := goutil.ResolveImport(currentFile, pkgPath)
+		if rerr == nil && r != "" && r != "." && r != pkgPath {
+			if p, perr := resolvePackageWithFallback(r); perr == nil {
+				return r, p, nil
+			}
+		}
+	}
+
 	pkg, err = resolvePackageWithFallback(pkgPath)
 	if err != nil && currentFile != "" {
 		resolved, resolveErr := goutil.ResolveImport(currentFile, pkgPath)
