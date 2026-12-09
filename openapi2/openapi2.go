@@ -200,12 +200,11 @@ func write(outFormat string, w io.Writer, prog *docparse.Program) error {
 	}
 
 	seenTags := map[string]struct{}{}
-	// track which defs are referenced so we can remove unreferenced ones, e.g embedded
-	// but also handle where it is both embedded and named
-	referencedDefs := map[string]struct{}{}
+	// The Definitions that the operations refer to, to emit them and the
+	// Definitions that they refer to in turn.
+	roots := map[string]struct{}{}
 	ref := func(s string) string {
-		s = strings.TrimPrefix(s, "#/definitions/")
-		referencedDefs[s] = struct{}{}
+		roots[s] = struct{}{}
 		return "#/definitions/" + s
 	}
 
@@ -441,19 +440,14 @@ func write(outFormat string, w io.Writer, prog *docparse.Program) error {
 	}
 
 	// Add definitions.
-	for k, v := range prog.Definitions() {
+	prefix := func(s string) string { return "#/definitions/" + s }
+	for k, v := range prog.Reachable(roots) {
 		if v.Schema == nil {
 			return fmt.Errorf("schema is nil for %q", k)
 		}
-		prefixPropertyReferences(v.Schema.Properties, ref)
+		prefixPropertyReferences(v.Schema.Properties, prefix)
 		swaggerNullable(v.Schema)
 		out.Definitions[k] = *v.Schema
-	}
-	// Remove unreferenced definitions.
-	for k := range out.Definitions {
-		if _, ok := referencedDefs[k]; !ok {
-			delete(out.Definitions, k)
-		}
 	}
 
 	var (

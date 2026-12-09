@@ -1,0 +1,40 @@
+openapi: 3.0.3
+info:
+  title: x
+  version: x
+paths:
+  /path:
+    get:
+      operationId: GET_path
+      parameters:
+        - name: in
+          in: query
+          schema:
+            $ref: '#/components/schemas/prune-transitive.inner'
+      responses:
+        "200":
+          description: 200 OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/prune-transitive.resp'
+components:
+  schemas:
+    prune-transitive.inner:
+      title: inner
+      type: object
+      properties:
+        L:
+          $ref: '#/components/schemas/prune-transitive.leaf'
+    prune-transitive.leaf:
+      title: leaf
+      type: object
+      properties:
+        B:
+          type: string
+    prune-transitive.resp:
+      title: resp
+      type: object
+      properties:
+        c:
+          type: string

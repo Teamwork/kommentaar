@@ -21,10 +21,9 @@ import (
 )
 
 const (
-	specVersion  = "3.0.3"
-	refPrefix    = "#/components/schemas/"
-	oldRefPrefix = "#/definitions/"
-	formCT       = "application/x-www-form-urlencoded"
+	specVersion = "3.0.3"
+	refPrefix   = "#/components/schemas/"
+	formCT      = "application/x-www-form-urlencoded"
 )
 
 type (
@@ -202,11 +201,11 @@ func write(outFormat string, w io.Writer, prog *docparse.Program) error {
 	}
 
 	seenTags := map[string]struct{}{}
-	referenced := map[string]struct{}{}
+	// The Definitions that the operations refer to, to emit them and the
+	// Definitions that they refer to in turn.
+	roots := map[string]struct{}{}
 	ref := func(s string) string {
-		s = strings.TrimPrefix(s, oldRefPrefix)
-		s = strings.TrimPrefix(s, refPrefix)
-		referenced[s] = struct{}{}
+		roots[s] = struct{}{}
 		return refPrefix + s
 	}
 
@@ -241,17 +240,13 @@ func write(outFormat string, w io.Writer, prog *docparse.Program) error {
 	}
 
 	schemas := map[string]docparse.Schema{}
-	for k, v := range prog.Definitions() {
+	prefix := func(s string) string { return refPrefix + s }
+	for k, v := range prog.Reachable(roots) {
 		if v.Schema == nil {
 			return fmt.Errorf("schema is nil for %q", k)
 		}
-		prefixPropertyReferences(v.Schema.Properties, ref)
+		prefixPropertyReferences(v.Schema.Properties, prefix)
 		schemas[k] = *v.Schema
-	}
-	for k := range schemas {
-		if _, ok := referenced[k]; !ok {
-			delete(schemas, k)
-		}
 	}
 	if len(schemas) > 0 {
 		out.Components = &Components{Schemas: schemas}

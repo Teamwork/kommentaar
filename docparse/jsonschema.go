@@ -325,6 +325,7 @@ func fieldToSchema(
 		if err := readAndUnmarshalSchemaFile(p.CustomSchema, &p); err != nil {
 			return nil, fmt.Errorf("custom schema: %v", err)
 		}
+		p.trimReferencePrefixes()
 		return &p, nil
 	}
 
