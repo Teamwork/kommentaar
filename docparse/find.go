@@ -32,7 +32,7 @@ type parsedFile struct {
 
 // FindComments finds all comments in the given paths or packages.
 func FindComments(w io.Writer, prog *Program) error {
-	prog.Endpoints = nil
+	prog.reset()
 
 	pkgs, err := goutil.Expand(prog.Config.Packages, packages.NeedName|packages.NeedFiles)
 	if err != nil {

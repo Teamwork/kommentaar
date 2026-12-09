@@ -181,3 +181,44 @@ func TestOpenAPI3(t *testing.T) {
 		})
 	}
 }
+
+// TestRescan scans one package and then another with the same Program, as the
+// HTML server does on each request: the second scan must give what a first
+// scan gives, so it keeps the default responses and none of the first
+// package's types.
+func TestRescan(t *testing.T) {
+	wd, _ := os.Getwd()
+	build.Default.GOPATH = filepath.Join(wd, "/testdata/openapi2")
+	const src = "./testdata/openapi2/src/"
+
+	prog := docparse.NewProgram(false)
+	prog.Config.Title = "x"
+	prog.Config.Version = "x"
+	prog.Config.StructTag = "json"
+	prog.Config.Output = openapi2.WriteYAML
+	if err := kconfig.Load(prog, src+"resp-default/test.conf"); err != nil {
+		t.Fatal(err)
+	}
+
+	prog.Config.Packages = []string{src + "prefix"}
+	if err := docparse.FindComments(io.Discard, prog); err != nil {
+		t.Fatal(err)
+	}
+
+	prog.Config.Packages = []string{src + "resp-default"}
+	out := bytes.NewBuffer(nil)
+	if err := docparse.FindComments(out, prog); err != nil {
+		t.Fatal(err)
+	}
+
+	want, err := os.ReadFile(src + "resp-default/want.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := diff.TextDiff(strings.TrimSpace(string(want)), strings.TrimSpace(out.String())); d != "" {
+		t.Errorf("second scan differs from a first scan\n%v", d)
+	}
+	if _, ok := prog.Definitions()["prefix.resp"]; ok {
+		t.Error("the HTML output still lists prefix.resp from the first scan")
+	}
+}

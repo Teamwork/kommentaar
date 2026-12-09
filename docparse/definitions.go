@@ -116,3 +116,24 @@ func copyBool(b *bool) *bool {
 	v := *b
 	return &v
 }
+
+// reset forgets the Endpoints, References and parsed files of an earlier scan.
+// It keeps the References that the default responses reach, since kconfig
+// resolves those before the first scan.
+func (prog *Program) reset() {
+	prog.Endpoints = nil
+	roots := map[string]struct{}{}
+	for _, r := range prog.Config.DefaultResponse {
+		if r.Body != nil {
+			roots[r.Body.Reference] = struct{}{}
+		}
+	}
+	keep := prog.Reachable(roots)
+	for k := range prog.references {
+		if _, ok := keep[k]; !ok {
+			delete(prog.references, k)
+			delete(prog.jsonKeys, k)
+		}
+	}
+	prog.types = newTypeSource()
+}
