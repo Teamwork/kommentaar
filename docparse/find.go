@@ -494,15 +494,26 @@ func (err ErrNotStruct) Error() string {
 // A GetReference("Foo", "") call will add two entries to prog.References: Foo
 // and Bar (but only Foo is returned).
 func GetReference(prog *Program, context string, isEmbed bool, lookup, filePath string) (*Reference, error) {
-	wrapper := ""
-	isSlice := false
+	ref, _, err := getReference(prog, context, isEmbed, lookup, filePath)
+	return ref, err
+}
+
+// bodyShape is how a Directive uses a Reference: as is, as a slice, or
+// wrapped in an object.
+type bodyShape struct {
+	isSlice bool
+	wrapper string
+}
+
+func getReference(prog *Program, context string, isEmbed bool, lookup, filePath string) (*Reference, bodyShape, error) {
+	var shape bodyShape
 	if strings.HasPrefix(lookup, "[") && strings.HasSuffix(lookup, "]") && strings.Contains(lookup, ":") {
-		wrapper = strings.TrimPrefix(strings.Split(lookup, ":")[0], "[")
+		shape.wrapper = strings.TrimPrefix(strings.Split(lookup, ":")[0], "[")
 		lookup = strings.TrimSuffix(strings.Split(lookup, ":")[1], "]")
 	}
 
 	if strings.HasPrefix(lookup, "[") && string(lookup[1]) == "]" {
-		isSlice = true
+		shape.isSlice = true
 		lookup = lookup[2:]
 	}
 
@@ -515,9 +526,9 @@ func GetReference(prog *Program, context string, isEmbed bool, lookup, filePath 
 	ts, foundPath, resolvedPkg, err := findType(filePath, pkg, name)
 	if err != nil {
 		if ref, ok := prog.References[lookup]; ok {
-			return &ref, nil
+			return &ref, shape, nil
 		}
-		return nil, err
+		return nil, shape, err
 	}
 	pkg = resolvedPkg
 
@@ -526,7 +537,7 @@ func GetReference(prog *Program, context string, isEmbed bool, lookup, filePath 
 	// different names, and two packages can have the same base name.
 	if key, stored := referenceLookup(prog, pkg, name); stored {
 		ref := prog.References[key]
-		return &ref, nil
+		return &ref, shape, nil
 	}
 
 	var st *ast.StructType
@@ -538,14 +549,14 @@ func GetReference(prog *Program, context string, isEmbed bool, lookup, filePath 
 		st = &ast.StructType{Fields: &ast.FieldList{}}
 	case *ast.ArrayType:
 		arLookup := fmt.Sprintf("[]%v.%v", pkg, exprToString(typ.Elt))
-		if wrapper != "" {
-			arLookup = fmt.Sprintf("[%v:%v]", wrapper, arLookup)
+		if shape.wrapper != "" {
+			arLookup = fmt.Sprintf("[%v:%v]", shape.wrapper, arLookup)
 		}
-		return GetReference(prog, context, isEmbed, arLookup, filePath)
+		return getReference(prog, context, isEmbed, arLookup, filePath)
 	case *ast.MapType:
 		st = &ast.StructType{Fields: &ast.FieldList{}}
 	default:
-		return nil, ErrNotStruct{ts, fmt.Sprintf(
+		return nil, shape, ErrNotStruct{ts, fmt.Sprintf(
 			"%v is not a struct or interface but a %T", name, ts.Type)}
 	}
 
@@ -555,13 +566,9 @@ func GetReference(prog *Program, context string, isEmbed bool, lookup, filePath 
 		File:    foundPath,
 		Context: context,
 		IsEmbed: isEmbed,
-		IsSlice: isSlice,
 	}
 	if ts.Doc != nil {
 		ref.Info = strings.TrimSpace(ts.Doc.Text())
-	}
-	if wrapper != "" {
-		ref.Wrapper = wrapper
 	}
 
 	var tagName string
@@ -571,7 +578,7 @@ func GetReference(prog *Program, context string, isEmbed bool, lookup, filePath 
 	case ctxReq, ctxResp:
 		tagName = prog.Config.StructTag
 	default:
-		return nil, fmt.Errorf("invalid context: %q", context)
+		return nil, shape, fmt.Errorf("invalid context: %q", context)
 	}
 
 	// Parse all the fields.
@@ -608,7 +615,7 @@ func GetReference(prog *Program, context string, isEmbed bool, lookup, filePath 
 			}
 
 			if err != nil {
-				return nil, fmt.Errorf("could not lookup %s in %s: %s",
+				return nil, shape, fmt.Errorf("could not lookup %s in %s: %s",
 					err, f.Type, lookup)
 			}
 		}
@@ -619,7 +626,7 @@ func GetReference(prog *Program, context string, isEmbed bool, lookup, filePath 
 				if f.Tag != nil {
 					tag := reflect.StructTag(strings.Trim(f.Tag.Value, "`")).Get(tagName)
 					if tag != "" {
-						return nil, fmt.Errorf("not exported but has %q tag: %s.%s field %v",
+						return nil, shape, fmt.Errorf("not exported but has %q tag: %s.%s field %v",
 							tagName, pkg, name, f.Names)
 					}
 				}
@@ -673,7 +680,7 @@ func GetReference(prog *Program, context string, isEmbed bool, lookup, filePath 
 
 		nestLookup, err := findNested(prog, context, isEmbed, f, foundPath, pkg)
 		if err != nil {
-			return nil, fmt.Errorf("\n  findNested: %v", err)
+			return nil, shape, fmt.Errorf("\n  findNested: %v", err)
 		}
 		if isEmbed {
 			if f.Tag == nil {
@@ -700,38 +707,19 @@ func GetReference(prog *Program, context string, isEmbed bool, lookup, filePath 
 	// Convert to JSON Schema.
 	schema, err := structToSchema(prog, name, tagName, ref)
 	if err != nil {
-		return nil, fmt.Errorf("%v can not be converted to JSON schema: %v", name, err)
+		return nil, shape, fmt.Errorf("%v can not be converted to JSON schema: %v", name, err)
 	}
 	ref.Schema = schema
 
 	if err := applyFieldWhitelists(prog, name, tagName, &ref); err != nil {
-		return nil, err
+		return nil, shape, err
 	}
 
 	mergeEmbeds(prog, &ref, st.Fields.List, nested, tagName)
 
-	if ref.IsSlice {
-		sliceSchema := &Schema{
-			Type:  "array",
-			Items: ref.Schema,
-		}
-		ref.Schema = sliceSchema
-	}
-
-	if ref.Wrapper != "" {
-		wrappedSchema := &Schema{
-			Title:      ref.Name,
-			Type:       "object",
-			Properties: map[string]*Schema{},
-		}
-
-		wrappedSchema.Properties[ref.Wrapper] = ref.Schema
-		ref.Schema = wrappedSchema
-	}
-
 	prog.References[ref.Lookup] = ref
 
-	return &ref, nil
+	return &ref, shape, nil
 }
 
 // referenceLookup gives the prog.References key for the type name in the

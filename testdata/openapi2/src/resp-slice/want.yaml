@@ -16,14 +16,14 @@ paths:
         200:
           description: 200 OK
           schema:
-            $ref: '#/definitions/resp-slice.resp'
+            type: array
+            items:
+              $ref: '#/definitions/resp-slice.resp'
 definitions:
   resp-slice.resp:
-    type: array
-    items:
-      title: resp
-      description: resp docs.
-      type: object
-      properties:
-        foo:
-          type: string
+    title: resp
+    description: resp docs.
+    type: object
+    properties:
+      foo:
+        type: string

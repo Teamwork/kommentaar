@@ -12,16 +12,16 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/wrapped-resp.bikeResp'
+                title: bikeResp
+                type: object
+                properties:
+                  bike:
+                    $ref: '#/components/schemas/wrapped-resp.bikeResp'
 components:
   schemas:
     wrapped-resp.bikeResp:
       title: bikeResp
       type: object
       properties:
-        bike:
-          title: bikeResp
-          type: object
-          properties:
-            Colour:
-              type: string
+        Colour:
+          type: string

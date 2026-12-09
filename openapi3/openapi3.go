@@ -401,7 +401,7 @@ func requestBody(prog *docparse.Program, e *docparse.Endpoint, ref func(string) 
 		if ct == "" {
 			ct = prog.Config.DefaultRequestCt
 		}
-		content[ct] = MediaType{Schema: &docparse.Schema{Reference: ref(e.Request.Body.Reference)}}
+		content[ct] = MediaType{Schema: prog.BodySchema(e.Request.Body, ref)}
 	}
 
 	if e.Request.Form != nil {
@@ -470,13 +470,13 @@ func setResponses(prog *docparse.Program, e *docparse.Endpoint, op *Operation, r
 		if resp.Body != nil {
 			r.Description = resp.Body.Description
 			if resp.Body.Reference != "" {
-				schema = &docparse.Schema{Reference: ref(resp.Body.Reference)}
+				schema = prog.BodySchema(resp.Body, ref)
 			}
 		}
 
 		if schema == nil {
 			if dr, ok := prog.Config.DefaultResponse[code]; ok && dr.Body != nil {
-				schema = &docparse.Schema{Reference: ref(dr.Body.Reference)}
+				schema = prog.BodySchema(dr.Body, ref)
 				if dr.ContentType != "" {
 					resp.ContentType = dr.ContentType
 				}

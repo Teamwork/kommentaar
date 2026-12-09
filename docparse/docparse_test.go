@@ -705,11 +705,11 @@ func TestGetReferenceDottedSlice(t *testing.T) {
 	defer func() { build.Default.GOPATH = orig }()
 	prog := NewProgram(false)
 
-	out, err := GetReference(prog, "req", false, "example.com/m.Items", "./testdata/src/a/a.go")
+	out, shape, err := getReference(prog, "req", false, "example.com/m.Items", "./testdata/src/a/a.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.Lookup != "m.Item" || out.Package != "example.com/m" || !out.IsSlice {
+	if out.Lookup != "m.Item" || out.Package != "example.com/m" || !shape.isSlice {
 		t.Errorf("out = %+v, want the slice of m.Item in example.com/m", out)
 	}
 }

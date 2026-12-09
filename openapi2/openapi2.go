@@ -376,9 +376,7 @@ func write(outFormat string, w io.Writer, prog *docparse.Program) error {
 				In:          "body",
 				Description: e.Request.Body.Description,
 				Required:    true,
-				Schema: &docparse.Schema{
-					Reference: ref(e.Request.Body.Reference),
-				},
+				Schema:      prog.BodySchema(e.Request.Body, ref),
 			})
 			op.Consumes = append(op.Consumes, e.Request.ContentType)
 		}
@@ -402,13 +400,9 @@ func write(outFormat string, w io.Writer, prog *docparse.Program) error {
 
 			// Link reference.
 			if resp.Body != nil && resp.Body.Reference != "" {
-				r.Schema = &docparse.Schema{
-					Reference: ref(resp.Body.Reference),
-				}
+				r.Schema = prog.BodySchema(resp.Body, ref)
 			} else if dr, ok := prog.Config.DefaultResponse[code]; ok {
-				r.Schema = &docparse.Schema{
-					Reference: ref(dr.Body.Reference),
-				}
+				r.Schema = prog.BodySchema(dr.Body, ref)
 				if dr.ContentType != "" {
 					resp.ContentType = dr.ContentType
 				}
