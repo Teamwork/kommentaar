@@ -258,7 +258,7 @@ func write(outFormat string, w io.Writer, prog *docparse.Program) error {
 						Type: "string",
 					}
 				}
-				op.Parameters = append(op.Parameters, formParameter(p, "query", items))
+				op.Parameters = append(op.Parameters, valueParameter(p, "query", items))
 			}
 		}
 
@@ -269,7 +269,7 @@ func write(outFormat string, w io.Writer, prog *docparse.Program) error {
 				return err
 			}
 			for _, p := range params {
-				op.Parameters = append(op.Parameters, formParameter(p, "formData", p.Schema.Items))
+				op.Parameters = append(op.Parameters, valueParameter(p, "formData", p.Schema.Items))
 			}
 			op.Consumes = append(op.Consumes, "application/x-www-form-urlencoded")
 		}
@@ -412,9 +412,9 @@ func makeID(method, path string) string {
 		strings.ReplaceAll(path, "/", "_")), "__", "_", 1)
 }
 
-// formParameter gives the query or formData parameter p, with items as its
+// valueParameter gives the query or formData parameter p, with items as its
 // array items.
-func formParameter(p docparse.Parameter, in string, items *docparse.Schema) Parameter {
+func valueParameter(p docparse.Parameter, in string, items *docparse.Schema) Parameter {
 	typ := p.Schema.Type
 	if typ == "" {
 		// A struct that is not mapped has no type, and Swagger 2.0 needs one.

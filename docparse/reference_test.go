@@ -71,7 +71,8 @@ func TestReferenceIdentity(t *testing.T) {
 		}, []string{"report.Nested"}},
 
 		{"a named slice type", []use{
-			{"req", true, "example.com/m.Items", "./testdata/src/a/a.go", "m.Item", "example.com/m", bodyShape{isSlice: true}},
+			{"req", true, "example.com/m.Items", "./testdata/src/a/a.go", "m.Item", "example.com/m",
+				bodyShape{isSlice: true}},
 		}, []string{"m.Item"}},
 	}
 

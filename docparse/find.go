@@ -189,7 +189,8 @@ type bodyShape struct {
 
 // getReference is GetReference for a Reference that a Directive names when
 // top is true.
-func getReference(prog *Program, context string, top, isEmbed bool, lookup, filePath string) (*Reference, bodyShape, error) {
+func getReference(prog *Program, context string, top, isEmbed bool, lookup, filePath string,
+) (*Reference, bodyShape, error) {
 	top = top && isParam(context)
 	var shape bodyShape
 	if strings.HasPrefix(lookup, "[") && strings.HasSuffix(lookup, "]") && strings.Contains(lookup, ":") {

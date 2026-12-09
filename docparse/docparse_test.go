@@ -387,7 +387,8 @@ func TestParseParams(t *testing.T) {
 		{"same_format: {string, optional}", structField{Name: "same_format", Kind: "string"}, ""},
 		{"subject: The subject {}", structField{Name: "subject", Info: "The subject"}, ""},
 		{"hello: {int} {required}", structField{Name: "hello", Kind: "int", Required: true}, ""},
-		{"Hello {enum: one two three}", structField{Name: "Hello", Kind: "enum", KindEnum: []string{"one", "two", "three"}}, ""},
+		{"Hello {enum: one two three}", structField{
+			Name: "Hello", Kind: "enum", KindEnum: []string{"one", "two", "three"}}, ""},
 
 		{"subject: The subject {required, pattern: [a-z]}", structField{}, "unknown parameter property"},
 	}
