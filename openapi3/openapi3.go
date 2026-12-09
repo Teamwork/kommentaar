@@ -238,12 +238,15 @@ func write(outFormat string, w io.Writer, prog *docparse.Program) error {
 	}
 
 	schemas := map[string]docparse.Schema{}
-	prefix := func(s string) string { return refPrefix + s }
 	for k, v := range prog.Reachable(roots) {
 		if v.Schema == nil {
 			return fmt.Errorf("schema is nil for %q", k)
 		}
-		prefixPropertyReferences(v.Schema.Properties, prefix)
+		v.Schema.Walk(func(s *docparse.Schema) {
+			if s.Reference != "" {
+				s.Reference = refPrefix + s.Reference
+			}
+		})
 		schemas[k] = *v.Schema
 	}
 	if len(schemas) > 0 {
@@ -526,39 +529,4 @@ func marshal(outFormat string, w io.Writer, out *OpenAPI) error {
 func makeID(method, path string) string {
 	return strings.Replace(fmt.Sprintf("%v_%v", method,
 		strings.ReplaceAll(path, "/", "_")), "__", "_", 1)
-}
-
-func prefixPropertyReferences(properties map[string]*docparse.Schema, getRef func(string) string) {
-	var rm []string
-	for k, s := range properties {
-		prefixSchemaReferences(s, getRef)
-
-		if s.OmitDoc {
-			rm = append(rm, k)
-		}
-	}
-
-	for _, r := range rm {
-		delete(properties, r)
-	}
-}
-
-func prefixSchemaReferences(s *docparse.Schema, getRef func(string) string) {
-	if s == nil {
-		return
-	}
-	if s.Reference != "" {
-		s.Reference = getRef(s.Reference)
-	}
-	prefixSchemaReferences(s.Items, getRef)
-	prefixSchemaReferences(s.AdditionalProperties, getRef)
-	for _, alt := range s.OneOf {
-		prefixSchemaReferences(alt, getRef)
-	}
-	for _, alt := range s.AnyOf {
-		prefixSchemaReferences(alt, getRef)
-	}
-	if s.Properties != nil {
-		prefixPropertyReferences(s.Properties, getRef)
-	}
 }

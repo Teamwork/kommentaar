@@ -367,13 +367,17 @@ func write(outFormat string, w io.Writer, prog *docparse.Program) error {
 	}
 
 	// Add definitions.
-	prefix := func(s string) string { return "#/definitions/" + s }
 	for k, v := range prog.Reachable(roots) {
 		if v.Schema == nil {
 			return fmt.Errorf("schema is nil for %q", k)
 		}
-		prefixPropertyReferences(v.Schema.Properties, prefix)
-		swaggerNullable(v.Schema)
+		v.Schema.Walk(func(s *docparse.Schema) {
+			if s.Reference != "" {
+				s.Reference = "#/definitions/" + s.Reference
+			}
+			degradeComposition(s)
+			swaggerNullable(s)
+		})
 		out.Definitions[k] = *v.Schema
 	}
 
@@ -441,40 +445,6 @@ func appendIfNotExists(xs []string, y string) []string {
 	return append(xs, y)
 }
 
-func prefixPropertyReferences(properties map[string]*docparse.Schema, getRef func(string) string) {
-	var rm []string
-	for k, s := range properties {
-		prefixSchemaReferences(s, getRef)
-
-		if s.OmitDoc {
-			rm = append(rm, k)
-		}
-	}
-
-	for _, r := range rm {
-		delete(properties, r)
-	}
-}
-
-// prefixSchemaReferences rewrites all `$ref` strings inside a schema (including
-// nested items, additionalProperties, and properties) to their fully-qualified
-// `#/definitions/...` form. It also degrades any {oneof: ...}/{anyof: ...}
-// alternatives, which Swagger 2.0 cannot express.
-func prefixSchemaReferences(s *docparse.Schema, getRef func(string) string) {
-	if s == nil {
-		return
-	}
-	if s.Reference != "" {
-		s.Reference = getRef(s.Reference)
-	}
-	degradeComposition(s)
-	prefixSchemaReferences(s.Items, getRef)
-	prefixSchemaReferences(s.AdditionalProperties, getRef)
-	if s.Properties != nil {
-		prefixPropertyReferences(s.Properties, getRef)
-	}
-}
-
 // degradeComposition removes `oneOf`/`anyOf` and records the alternatives in
 // `description` instead. Swagger 2.0 has only `allOf`, which means "all of these
 // at once" and so cannot express a choice between shapes. Emitting it would
@@ -518,18 +488,10 @@ func appendSentence(existing, add string) string {
 }
 
 // swaggerNullable rewrites the OpenAPI 3 "nullable" keyword to the "x-nullable"
-// vendor extension Swagger 2.0 uses for the same thing, throughout a schema.
+// vendor extension Swagger 2.0 uses for the same thing.
 func swaggerNullable(s *docparse.Schema) {
-	if s == nil {
-		return
-	}
 	if s.Nullable != nil {
 		s.XNullable = s.Nullable
 		s.Nullable = nil
-	}
-	swaggerNullable(s.Items)
-	swaggerNullable(s.AdditionalProperties)
-	for _, p := range s.Properties {
-		swaggerNullable(p)
 	}
 }

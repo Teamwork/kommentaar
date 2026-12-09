@@ -1,0 +1,40 @@
+openapi: 3.0.3
+info:
+  title: x
+  version: x
+paths:
+  /path:
+    get:
+      operationId: GET_path
+      responses:
+        "200":
+          description: 200 OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/nullable.resp'
+components:
+  schemas:
+    nullable.resp:
+      title: resp
+      type: object
+      properties:
+        last:
+          type: string
+        list:
+          description: List of names.
+          type: array
+          nullable: true
+          items:
+            type: string
+        middle:
+          description: Middle name.
+          type: string
+          nullable: true
+        nested:
+          type: object
+          properties:
+            nickname:
+              description: Nickname.
+              type: string
+              nullable: true

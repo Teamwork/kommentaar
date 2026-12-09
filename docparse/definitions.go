@@ -7,7 +7,8 @@ import (
 
 // Reachable gives the Definitions that the Definition names in roots refer
 // to, and the Definitions that those refer to in turn, by Definition name. Each
-// has a copy of its schema, which the caller can change.
+// has a copy of its schema, without its {omitdoc} properties, which the caller
+// can change.
 func (prog *Program) Reachable(roots map[string]struct{}) map[string]Reference {
 	defs := prog.Definitions()
 	out := make(map[string]Reference)
@@ -27,51 +28,49 @@ func (prog *Program) Reachable(roots map[string]struct{}) map[string]Reference {
 		}
 		ref.Schema = ref.Schema.Copy()
 		out[name] = ref
-		ref.Schema.walkReferences(func(r string) { queue = append(queue, r) })
+		ref.Schema.Walk(func(s *Schema) {
+			for k, p := range s.Properties {
+				if p.OmitDoc {
+					delete(s.Properties, k)
+				}
+			}
+			if s.Reference != "" {
+				queue = append(queue, s.Reference)
+			}
+		})
 	}
 	return out
 }
 
-func (s *Schema) walkReferences(visit func(string)) {
+// Walk calls visit for s and then for each schema inside it: its items,
+// additional properties, properties and alternatives. visit can change the
+// schema it gets, and Walk then goes into what visit left.
+func (s *Schema) Walk(visit func(*Schema)) {
 	if s == nil {
 		return
 	}
-	if s.Reference != "" {
-		visit(s.Reference)
-	}
-	s.Items.walkReferences(visit)
-	s.AdditionalProperties.walkReferences(visit)
+	visit(s)
+	s.Items.Walk(visit)
+	s.AdditionalProperties.Walk(visit)
 	for _, p := range s.Properties {
-		p.walkReferences(visit)
+		p.Walk(visit)
 	}
 	for _, alt := range s.OneOf {
-		alt.walkReferences(visit)
+		alt.Walk(visit)
 	}
 	for _, alt := range s.AnyOf {
-		alt.walkReferences(visit)
+		alt.Walk(visit)
 	}
 }
 
 // trimReferencePrefixes turns each $ref in s, which a schema file can write as
 // "#/definitions/T" or "#/components/schemas/T", into the Definition name T.
 func (s *Schema) trimReferencePrefixes() {
-	if s == nil {
-		return
-	}
-	for _, prefix := range []string{"#/definitions/", "#/components/schemas/"} {
-		s.Reference = strings.TrimPrefix(s.Reference, prefix)
-	}
-	s.Items.trimReferencePrefixes()
-	s.AdditionalProperties.trimReferencePrefixes()
-	for _, p := range s.Properties {
-		p.trimReferencePrefixes()
-	}
-	for _, alt := range s.OneOf {
-		alt.trimReferencePrefixes()
-	}
-	for _, alt := range s.AnyOf {
-		alt.trimReferencePrefixes()
-	}
+	s.Walk(func(s *Schema) {
+		for _, prefix := range []string{"#/definitions/", "#/components/schemas/"} {
+			s.Reference = strings.TrimPrefix(s.Reference, prefix)
+		}
+	})
 }
 
 // Copy gives a deep copy of s.
