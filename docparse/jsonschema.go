@@ -421,20 +421,8 @@ start:
 	case *ast.StructType:
 		p.Type = "object"
 		p.Properties = map[string]*Schema{}
-		for _, f := range typ.Fields.List {
-			propName := goutil.TagName(f, tagName)
-			if propName == "-" {
-				continue
-			}
-			prop, err := fieldToSchema(prog, propName, tagName, ref, f, generics)
-			if err != nil {
-				return nil, fmt.Errorf("anon struct: %v", err)
-			}
-			if isRequired(prog, ref, f, tagName) {
-				p.Required = append(p.Required, propName)
-			}
-
-			p.Properties[propName] = prop
+		if err := addFields(prog, tagName, ref, typ.Fields.List, generics, p); err != nil {
+			return nil, fmt.Errorf("anon struct: %v", err)
 		}
 
 	// An expression followed by a selector, e.g. "pkg.foo"
@@ -704,21 +692,30 @@ func fillGenericsSchema(
 		p.Properties = make(map[string]*Schema)
 	}
 
-	for _, field := range genericsStruct.Fields.List {
-		fieldName := goutil.TagName(field, tagName)
-		if fieldName == "-" {
+	if err := addFields(prog, tagName, genericRef, genericsStruct.Fields.List, generics, p); err != nil {
+		return fmt.Errorf("generic fieldToSchema: %v", err)
+	}
+	return nil
+}
+
+// addFields adds the fields of a struct that ref uses to the properties of p.
+func addFields(prog *Program, tagName string, ref Reference, fields []*ast.Field,
+	generics map[string]string, p *Schema) error {
+
+	for _, f := range fields {
+		name := goutil.TagName(f, tagName)
+		if name == "-" {
 			continue
 		}
-		schema, err := fieldToSchema(prog, fieldName, tagName, genericRef, field, generics)
+		prop, err := fieldToSchema(prog, name, tagName, ref, f, generics)
 		if err != nil {
-			return fmt.Errorf("generic fieldToSchema: %v", err)
+			return err
 		}
-		if isRequired(prog, genericRef, field, tagName) {
-			p.Required = append(p.Required, fieldName)
+		if isRequired(prog, ref, f, tagName) {
+			p.Required = append(p.Required, name)
 		}
-		p.Properties[fieldName] = schema
+		p.Properties[name] = prop
 	}
-
 	return nil
 }
 
@@ -953,8 +950,6 @@ func JSONSchemaType(t string) string {
 }
 
 func getTypeInfo(prog *Program, lookup, filePath string) (string, error) {
-	// TODO: REMOVE THE prog PARAM, as this function is not
-	// using it anymore.
 	dbg("getTypeInfo: %#v in %#v", lookup, filePath)
 	name, pkg := ParseLookup(lookup, filePath)
 
