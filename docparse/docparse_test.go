@@ -370,26 +370,26 @@ func TestParseParams(t *testing.T) {
 		want    Param
 		wantErr string
 	}{
-		{"hello", Param{Name: "hello"}, ""},
-		{"hello {string}", Param{Name: "hello", Kind: "string"}, ""},
-		{"hello {optional}", Param{Name: "hello"}, ""},
-		{"hello {string, required}", Param{Name: "hello", Kind: "string", Required: true}, ""},
-		{"hello: a desc", Param{Name: "hello", Info: "a desc"}, ""},
-		{"hello: a desc {string, required}", Param{
+		{"hello", structField{Name: "hello"}, ""},
+		{"hello {string}", structField{Name: "hello", Kind: "string"}, ""},
+		{"hello {optional}", structField{Name: "hello"}, ""},
+		{"hello {string, required}", structField{Name: "hello", Kind: "string", Required: true}, ""},
+		{"hello: a desc", structField{Name: "hello", Info: "a desc"}, ""},
+		{"hello: a desc {string, required}", structField{
 			Name: "hello", Kind: "string", Required: true, Info: "a desc",
 		}, ""},
-		{"hello  :     a desc    {string, required}", Param{
+		{"hello  :     a desc    {string, required}", structField{
 			Name: "hello", Kind: "string", Required: true, Info: "a desc",
 		}, ""},
-		{"hello: a\n   desc\n   {string,\n   required\n   }", Param{
+		{"hello: a\n   desc\n   {string,\n   required\n   }", structField{
 			Name: "hello", Info: "a desc", Kind: "string", Required: true,
 		}, ""},
-		{"same_format: {string, optional}", Param{Name: "same_format", Kind: "string"}, ""},
-		{"subject: The subject {}", Param{Name: "subject", Info: "The subject"}, ""},
-		{"hello: {int} {required}", Param{Name: "hello", Kind: "int", Required: true}, ""},
-		{"Hello {enum: one two three}", Param{Name: "Hello", Kind: "enum", KindEnum: []string{"one", "two", "three"}}, ""},
+		{"same_format: {string, optional}", structField{Name: "same_format", Kind: "string"}, ""},
+		{"subject: The subject {}", structField{Name: "subject", Info: "The subject"}, ""},
+		{"hello: {int} {required}", structField{Name: "hello", Kind: "int", Required: true}, ""},
+		{"Hello {enum: one two three}", structField{Name: "Hello", Kind: "enum", KindEnum: []string{"one", "two", "three"}}, ""},
 
-		{"subject: The subject {required, pattern: [a-z]}", Param{}, "unknown parameter property"},
+		{"subject: The subject {required, pattern: [a-z]}", structField{}, "unknown parameter property"},
 	}
 
 	for i, tt := range tests {
@@ -408,7 +408,7 @@ func TestParseParams(t *testing.T) {
 	if !t.Failed() {
 		t.Run("combined", func(t *testing.T) {
 			in := ""
-			want := []Param{}
+			want := []structField{}
 			for _, tt := range tests {
 				if tt.wantErr == "" {
 					in += tt.in + "\n"
@@ -477,7 +477,7 @@ func TestGetReference(t *testing.T) {
 			Lookup:  "docparse.testObject",
 			Context: "req",
 			Info:    "testObject general documentation.",
-			Fields: []Param{
+			fields: []structField{
 				{Name: "ID"},
 				{Name: "Foo"},
 				{Name: "Bar"},
@@ -503,7 +503,7 @@ func TestGetReference(t *testing.T) {
 			Info: "Address represents a single mail address.\n" +
 				"An address such as \"Barry Gibbs <bg@example.com>\" is represented\n" +
 				`as Address{Name: "Barry Gibbs", Address: "bg@example.com"}.`,
-			Fields: []Param{
+			fields: []structField{
 				{Name: "Name"},
 				{Name: "Address"},
 			},
@@ -552,9 +552,9 @@ func TestGetReference(t *testing.T) {
 				out.File = "" // TODO: test this as well.
 			}
 
-			if out != nil && out.Fields != nil {
-				for i := range out.Fields {
-					out.Fields[i].KindField = nil
+			if out != nil && out.fields != nil {
+				for i := range out.fields {
+					out.fields[i].KindField = nil
 				}
 			}
 
@@ -570,7 +570,7 @@ func TestGetReference(t *testing.T) {
 // nil-pointer panic because the first field-walk pass tried to resolve
 // the embed before checking the tag. The fix is to honor json:"-" in
 // that pass too. We also verify the embed is absent from the resulting
-// Reference.Fields and the referenced external type is not pulled into
+// Reference.fields and the referenced external type is not pulled into
 // prog.references.
 func TestGetReference_EmbedJSONDash(t *testing.T) {
 	prog := NewProgram(false)
@@ -585,7 +585,7 @@ func TestGetReference_EmbedJSONDash(t *testing.T) {
 	}
 
 	var names []string
-	for _, f := range out.Fields {
+	for _, f := range out.fields {
 		names = append(names, f.Name)
 	}
 	wantFields := []string{"ID"}
@@ -664,7 +664,7 @@ func TestGetReferenceStoredKeyName(t *testing.T) {
 	if nested2.Name != "Nested2" || nested2.Lookup == nested.Lookup {
 		t.Errorf("Nested2 = %+v, want its own reference", nested2)
 	}
-	if got, want := fieldNames(nested2.Fields), []string{"Other"}; !reflect.DeepEqual(got, want) {
+	if got, want := fieldNames(nested2.fields), []string{"Other"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("Nested2 fields = %v, want %v", got, want)
 	}
 }

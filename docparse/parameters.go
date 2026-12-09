@@ -46,7 +46,7 @@ func (prog *Program) Parameters(r *Ref) ([]Parameter, error) {
 	}
 
 	var params []Parameter
-	for _, f := range ref.Fields {
+	for _, f := range ref.fields {
 		name := goutil.TagName(f.KindField, ref.Context)
 		if name == "-" {
 			continue

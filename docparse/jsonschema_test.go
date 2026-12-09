@@ -595,7 +595,7 @@ func assertReferencesDefined(t *testing.T, prog *Program, s *Schema) {
 	assertReferencesDefined(t, prog, s.Items)
 }
 
-func fieldNames(fields []Param) []string {
+func fieldNames(fields []structField) []string {
 	names := make([]string, 0, len(fields))
 	for _, f := range fields {
 		names = append(names, f.Name)
@@ -714,7 +714,7 @@ func TestFieldToPropertyPackageCollision(t *testing.T) {
 		if stored.Package != want[name].pkg {
 			t.Errorf("%v: %q is from package %q, want %q", name, got, stored.Package, want[name].pkg)
 		}
-		if fields := fieldNames(stored.Fields); !reflect.DeepEqual(fields, want[name].fields) {
+		if fields := fieldNames(stored.fields); !reflect.DeepEqual(fields, want[name].fields) {
 			t.Errorf("%v: %q fields = %v, want %v", name, got, fields, want[name].fields)
 		}
 	}
@@ -833,10 +833,10 @@ func TestGetReferenceEmbedPackageCollision(t *testing.T) {
 		t.Fatalf("collideEmbedSecond: %v", err)
 	}
 
-	if got, want := fieldNames(first.Fields), []string{"Str"}; !reflect.DeepEqual(got, want) {
+	if got, want := fieldNames(first.fields), []string{"Str"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("collideEmbedFirst fields = %v, want %v", got, want)
 	}
-	if got, want := fieldNames(second.Fields), []string{"Num"}; !reflect.DeepEqual(got, want) {
+	if got, want := fieldNames(second.fields), []string{"Num"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("collideEmbedSecond fields = %v, want %v", got, want)
 	}
 

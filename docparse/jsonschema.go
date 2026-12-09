@@ -72,7 +72,7 @@ func structToSchema(prog *Program, name, tagName string, ref Reference) (*Schema
 		Properties:  map[string]*Schema{},
 	}
 
-	for _, p := range ref.Fields {
+	for _, p := range ref.fields {
 		if p.KindField == nil {
 			return nil, fmt.Errorf("p.KindField is nil for %v", name)
 		}

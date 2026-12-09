@@ -319,11 +319,11 @@ func getReference(prog *Program, context string, top, isEmbed bool, lookup, file
 
 				continue
 			}
-			p := Param{
+			p := structField{
 				Name:      fName.Name,
 				KindField: f,
 			}
-			ref.Fields = append(ref.Fields, p)
+			ref.fields = append(ref.fields, p)
 		}
 	}
 
@@ -384,7 +384,7 @@ func getReference(prog *Program, context string, top, isEmbed bool, lookup, file
 		n.Names = []*ast.Ident{{
 			Name: ename,
 		}}
-		ref.Fields = append(ref.Fields, Param{
+		ref.fields = append(ref.fields, structField{
 			Name:      ename,
 			KindField: n,
 		})
@@ -463,7 +463,7 @@ func applyFieldWhitelists(prog *Program, name, tagName string, ref *Reference) e
 		if lookupStruct != "" {
 			lookupStruct += "."
 		}
-		for i, f := range ref.Fields {
+		for i, f := range ref.fields {
 			if lookupStruct+f.Name != p.Reference {
 				continue
 			}
@@ -472,12 +472,12 @@ func applyFieldWhitelists(prog *Program, name, tagName string, ref *Reference) e
 				return fmt.Errorf("could not get referenced struct %s", p.Reference)
 			}
 			fields := []*ast.Field{}
-			for _, field := range reference.Fields {
+			for _, field := range reference.fields {
 				if sliceutil.Contains(p.FieldWhitelist, strings.ToLower(field.Name)) {
 					fields = append(fields, field.KindField)
 				}
 			}
-			ref.Fields[i] = Param{
+			ref.fields[i] = structField{
 				Name: f.Name,
 				KindField: &ast.Field{
 					Doc: &ast.CommentGroup{
@@ -519,7 +519,7 @@ func mergeEmbeds(prog *Program, ref *Reference, fields []*ast.Field, nested []ne
 
 	for _, n := range nested {
 		embedded := prog.references[n.lookup]
-		ref.Fields = append(ref.Fields, embedded.Fields...)
+		ref.fields = append(ref.fields, embedded.fields...)
 
 		if embedded.Schema == nil {
 			continue
@@ -529,7 +529,7 @@ func mergeEmbeds(prog *Program, ref *Reference, fields []*ast.Field, nested []ne
 		// so only an explicit {required} applies there.
 		var explicit []string
 		if n.isPtr {
-			explicit = explicitRequired(embedded.Fields, tagName)
+			explicit = explicitRequired(embedded.fields, tagName)
 		}
 		for _, name := range embedded.Schema.Required {
 			if n.isPtr && !sliceutil.Contains(explicit, name) {
@@ -625,7 +625,7 @@ func jsonName(f *ast.Field, goName, tagName string) (string, bool) {
 	return goName, false
 }
 
-func explicitRequired(fields []Param, tagName string) []string {
+func explicitRequired(fields []structField, tagName string) []string {
 	var keys []string
 	for _, p := range fields {
 		if !isTagRequired(p.KindField) {

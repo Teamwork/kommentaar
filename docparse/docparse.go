@@ -173,17 +173,10 @@ func (prog *Program) BodySchema(r *Ref, refName func(string) string) *Schema {
 	return s
 }
 
-// Param is a path, query, or form parameter.
-type Param struct {
-	Name string // Parameter name
-	// Info     string   // Detailed description
-	// Required bool     // Is this required to always be sent?
-	// Kind     string   // Type information
-	// KindEnum []string // Enum fields, only when Kind=enum.
-	// Format   string   // Format, such as "email", "date", etc.
-	// Ref      string   // Reference something else; for Kind=struct and Kind=array.
-
-	KindField *ast.Field // Type information from struct field.
+// structField is a field of a struct that a Reference names.
+type structField struct {
+	Name      string
+	KindField *ast.Field
 }
 
 // Reference to a Go struct.
@@ -199,7 +192,7 @@ type Reference struct {
 
 	top bool // A path, query or form Directive names it.
 
-	Fields []Param // Struct fields.
+	fields []structField // Struct fields.
 }
 
 const (
@@ -293,7 +286,7 @@ func parseComment(prog *Program, comment, _, filePath string) ([]*Endpoint, int,
 				if err == nil {
 					pathRef := prog.references[e.Request.Path.Reference]
 					pp := PathParams(e.Path)
-					for _, p := range pathRef.Fields {
+					for _, p := range pathRef.fields {
 						name := goutil.TagName(p.KindField, "path") // TODO: hardcoded path
 						if name == "-" {
 							continue
