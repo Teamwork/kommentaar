@@ -131,7 +131,10 @@ type maps struct {
 	dotted          map[string]m.Item
 	dottedSlice     map[string]m.Items
 	selfRef         map[string]other.Tree
+	namedString     map[string]state
 }
+
+type state string
 
 // mapsCollide holds two types of the same name from two packages that share a
 // base name.

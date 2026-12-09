@@ -8,7 +8,7 @@ import (
 	"github.com/teamwork/test/diff"
 )
 
-func TestResolveArrayElements(t *testing.T) {
+func TestFieldToSchemaSlices(t *testing.T) {
 	cases := map[string]struct {
 		want    *Schema
 		wantErr string

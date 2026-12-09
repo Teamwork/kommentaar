@@ -468,7 +468,7 @@ func TestReadAndUnmarshalSchemaFile(t *testing.T) {
 	}
 }
 
-func TestResolveMap(t *testing.T) {
+func TestFieldToSchemaMaps(t *testing.T) {
 	want := map[string]*Schema{
 		"prim":   {Type: "object", AdditionalProperties: &Schema{Type: "integer"}},
 		"primP":  {Type: "object", AdditionalProperties: &Schema{Type: "integer"}},
@@ -481,9 +481,11 @@ func TestResolveMap(t *testing.T) {
 			Type: "object", AdditionalProperties: &Schema{Reference: "a.bar"}}},
 		"sliceOfMap": {Type: "object", AdditionalProperties: &Schema{
 			Type: "array", Items: &Schema{Reference: "mail.Address"}}},
-		"aliasPkg": {Type: "object", AdditionalProperties: &Schema{Reference: "c.Nested"}},
-		"aliasPkgSlice": {Type: "object", AdditionalProperties: &Schema{
-			Type: "array", Items: &Schema{Reference: "c.Nested"}}},
+		"aliasPkg": {Description: "aliasPkg holds a type that the file reaches through an import alias.",
+			Type: "object", AdditionalProperties: &Schema{Reference: "c.Nested"}},
+		"aliasPkgSlice": {Description: "aliasPkgSlice holds the same type in a slice.",
+			Type: "object", AdditionalProperties: &Schema{
+				Type: "array", Items: &Schema{Reference: "c.Nested"}}},
 		"namedSlice": {Type: "object", AdditionalProperties: &Schema{
 			Type: "array", Items: &Schema{Reference: "a.bar"}}},
 		"aliasNamedSlice": {Type: "object", AdditionalProperties: &Schema{
@@ -491,7 +493,8 @@ func TestResolveMap(t *testing.T) {
 		"dotted": {Type: "object", AdditionalProperties: &Schema{Reference: "m.Item"}},
 		"dottedSlice": {Type: "object", AdditionalProperties: &Schema{
 			Type: "array", Items: &Schema{Reference: "m.Item"}}},
-		"selfRef": {Type: "object", AdditionalProperties: &Schema{Reference: "c.Tree"}},
+		"selfRef":     {Type: "object", AdditionalProperties: &Schema{Reference: "c.Tree"}},
+		"namedString": {Type: "object", AdditionalProperties: &Schema{Type: "string"}},
 	}
 
 	useTestdataGOPATH(t)
@@ -508,24 +511,19 @@ func TestResolveMap(t *testing.T) {
 	for _, f := range st.Fields.List {
 		name := f.Names[0].Name
 		t.Run(name, func(t *testing.T) {
-			typ, ok := f.Type.(*ast.MapType)
-			if !ok {
-				t.Fatalf("%v is not a map but a %T", name, f.Type)
-			}
-
 			w, ok := want[name]
 			if !ok {
 				t.Fatalf("no test case for %v", name)
 			}
 
 			prog := NewProgram(false)
-			out := &Schema{}
 			ref := Reference{
 				Package: "a",
 				File:    "./testdata/src/a/a.go",
 				Context: "req",
 			}
-			if err := resolveMap(prog, "json", ref, "a", out, typ, nil); err != nil {
+			out, err := fieldToSchema(prog, name, "json", ref, f, nil)
+			if err != nil {
 				t.Fatal(err)
 			}
 
@@ -540,7 +538,9 @@ func TestResolveMap(t *testing.T) {
 // TestResolveMapStoredReference makes sure that a second map of a stored type
 // takes the stored definition. The type is on a dotted import path, which
 // GetReference does not find in prog.references by its full lookup.
-func TestResolveMapStoredReference(t *testing.T) {
+// TestFieldToSchemaMapFirstLocation covers a map value type that a request and
+// then a response use: its Reference keeps the Location of its first use.
+func TestFieldToSchemaMapFirstLocation(t *testing.T) {
 	useTestdataGOPATH(t)
 	ts, _, _, err := newTypeSource().findType("./testdata/src/a/a.go", "a", "maps")
 	if err != nil {
@@ -552,21 +552,21 @@ func TestResolveMapStoredReference(t *testing.T) {
 		t.Fatal("not a struct?!")
 	}
 
-	var typ *ast.MapType
+	var field *ast.Field
 	for _, f := range st.Fields.List {
 		if f.Names[0].Name == "dotted" {
-			typ, _ = f.Type.(*ast.MapType)
+			field = f
 		}
 	}
-	if typ == nil {
+	if field == nil {
 		t.Fatal("no dotted map field")
 	}
 
 	prog := NewProgram(false)
 	for _, ctx := range []string{"req", "resp"} {
-		out := &Schema{}
 		ref := Reference{Package: "a", File: "./testdata/src/a/a.go", Context: ctx}
-		if err := resolveMap(prog, "json", ref, "a", out, typ, nil); err != nil {
+		out, err := fieldToSchema(prog, "dotted", "json", ref, field, nil)
+		if err != nil {
 			t.Fatalf("%v: %v", ctx, err)
 		}
 		assertReferencesDefined(t, prog, out)
@@ -617,7 +617,7 @@ func referenceNames(prog *Program) []string {
 // from two packages that share a base name get one reference each. Both
 // resolve through the same Program, which is where GetReference renames the
 // second definition.
-func TestResolveMapPackageCollision(t *testing.T) {
+func TestFieldToSchemaMapPackageCollision(t *testing.T) {
 	useTestdataGOPATH(t)
 	ts, _, _, err := newTypeSource().findType("./testdata/src/a/a.go", "a", "mapsCollide")
 	if err != nil {
@@ -637,17 +637,11 @@ func TestResolveMapPackageCollision(t *testing.T) {
 	prog := NewProgram(false)
 	for _, f := range st.Fields.List {
 		name := f.Names[0].Name
-		typ, ok := f.Type.(*ast.MapType)
-		if !ok {
-			t.Fatalf("%v is not a map but a %T", name, f.Type)
-		}
-
-		out := &Schema{}
-		err := resolveMap(prog, "json", Reference{
+		out, err := fieldToSchema(prog, name, "json", Reference{
 			Package: "a",
 			File:    "./testdata/src/a/a.go",
 			Context: "req",
-		}, "a", out, typ, nil)
+		}, f, nil)
 		if err != nil {
 			t.Fatalf("%v: %v", name, err)
 		}
