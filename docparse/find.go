@@ -494,7 +494,7 @@ func (err ErrNotStruct) Error() string {
 // A GetReference("Foo", "") call will add two entries to prog.References: Foo
 // and Bar (but only Foo is returned).
 func GetReference(prog *Program, context string, isEmbed bool, lookup, filePath string) (*Reference, error) {
-	ref, _, err := getReference(prog, context, isEmbed, lookup, filePath)
+	ref, _, err := getReference(prog, context, false, isEmbed, lookup, filePath)
 	return ref, err
 }
 
@@ -505,7 +505,10 @@ type bodyShape struct {
 	wrapper string
 }
 
-func getReference(prog *Program, context string, isEmbed bool, lookup, filePath string) (*Reference, bodyShape, error) {
+// getReference is GetReference for a Reference that a Directive names when
+// top is true.
+func getReference(prog *Program, context string, top, isEmbed bool, lookup, filePath string) (*Reference, bodyShape, error) {
+	top = top && isParam(context)
 	var shape bodyShape
 	if strings.HasPrefix(lookup, "[") && strings.HasSuffix(lookup, "]") && strings.Contains(lookup, ":") {
 		shape.wrapper = strings.TrimPrefix(strings.Split(lookup, ":")[0], "[")
@@ -525,7 +528,7 @@ func getReference(prog *Program, context string, isEmbed bool, lookup, filePath 
 	// reference with the key lookup, if there is one.
 	ts, foundPath, resolvedPkg, err := findType(filePath, pkg, name)
 	if err != nil {
-		if ref, ok := prog.References[locationPrefix(context)+lookup]; ok {
+		if ref, ok := prog.References[keyPrefix(context, top)+lookup]; ok {
 			return &ref, shape, nil
 		}
 		return nil, shape, err
@@ -535,7 +538,7 @@ func getReference(prog *Program, context string, isEmbed bool, lookup, filePath 
 	// Use the stored reference if there is one. The key comes from the
 	// import path and not from lookup. Two files can give one package
 	// different names, and two packages can have the same base name.
-	if key, stored := referenceLookup(prog, context, pkg, name); stored {
+	if key, stored := referenceLookup(prog, context, top, pkg, name); stored {
 		ref := prog.References[key]
 		return &ref, shape, nil
 	}
@@ -552,7 +555,7 @@ func getReference(prog *Program, context string, isEmbed bool, lookup, filePath 
 		if shape.wrapper != "" {
 			arLookup = fmt.Sprintf("[%v:%v]", shape.wrapper, arLookup)
 		}
-		return getReference(prog, context, isEmbed, arLookup, filePath)
+		return getReference(prog, context, top, isEmbed, arLookup, filePath)
 	case *ast.MapType:
 		st = &ast.StructType{Fields: &ast.FieldList{}}
 	default:
@@ -566,6 +569,7 @@ func getReference(prog *Program, context string, isEmbed bool, lookup, filePath 
 		File:    foundPath,
 		Context: context,
 		IsEmbed: isEmbed,
+		top:     top,
 	}
 	if ts.Doc != nil {
 		ref.Info = strings.TrimSpace(ts.Doc.Text())
@@ -641,7 +645,7 @@ func getReference(prog *Program, context string, isEmbed bool, lookup, filePath 
 		}
 	}
 
-	ref.Lookup, _ = referenceLookup(prog, context, pkg, name)
+	ref.Lookup, _ = referenceLookup(prog, context, top, pkg, name)
 	prog.References[ref.Lookup] = ref
 	var (
 		nested       []nestedEmbed
@@ -722,11 +726,24 @@ func getReference(prog *Program, context string, isEmbed bool, lookup, filePath 
 	return &ref, shape, nil
 }
 
-// locationPrefix gives the prefix of the prog.References keys of the Location
-// of context. A body has none, so its key is its Definition name.
-func locationPrefix(context string) string {
-	switch context {
-	case ctxPath, ctxQuery, ctxForm:
+func isParam(context string) bool {
+	return context == ctxPath || context == ctxQuery || context == ctxForm
+}
+
+// location gives the Location of context. A request body and a response body
+// share one.
+func location(context string) string {
+	if isParam(context) {
+		return context
+	}
+	return "body"
+}
+
+// keyPrefix gives the prefix of the prog.References key of a Reference. Only
+// the struct that a path, query or form Directive names has one: it is never a
+// Definition. The key of any other Reference is its Definition name.
+func keyPrefix(context string, top bool) string {
+	if top {
 		return context + ":"
 	}
 	return ""
@@ -734,17 +751,18 @@ func locationPrefix(context string) string {
 
 // referenceLookup gives the prog.References key for the type name in the
 // package at importPath, used in the Location of context, and reports whether
-// that key holds it already. Two packages that share a base name get
-// "report.Nested" and "report.Nested2".
-func referenceLookup(prog *Program, context, importPath, name string) (lookup string, stored bool) {
-	base := locationPrefix(context) + path.Base(importPath) + "." + name
+// that key holds it already. Two References with the same base name, from two
+// packages or two Locations, get "report.Nested" and "report.Nested2".
+func referenceLookup(prog *Program, context string, top bool, importPath, name string) (lookup string, stored bool) {
+	base := keyPrefix(context, top) + path.Base(importPath) + "." + name
 	lookup = base
 	for i := 2; ; i++ {
 		ref, ok := prog.References[lookup]
 		if !ok {
 			return lookup, false
 		}
-		if ref.Package == importPath && ref.Name == name {
+		if ref.Package == importPath && ref.Name == name &&
+			location(ref.Context) == location(context) && ref.top == top {
 			return lookup, true
 		}
 		lookup = fmt.Sprintf("%s%d", base, i)
@@ -1043,7 +1061,7 @@ start:
 	if err != nil {
 		return "", fmt.Errorf("%v.%v: %v", pkg, name, err)
 	}
-	key, stored := referenceLookup(prog, context, importPath, name.Name)
+	key, stored := referenceLookup(prog, context, false, importPath, name.Name)
 	if !stored {
 		if err := resolveType(prog, context, isEmbed, name, filePath, pkg); err != nil {
 			return "", fmt.Errorf("%v.%v: %v", pkg, name, err)

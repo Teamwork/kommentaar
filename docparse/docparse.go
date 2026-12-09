@@ -181,6 +181,8 @@ type Reference struct {
 	IsEmbed bool    // Is an embedded struct.
 	Schema  *Schema // JSON schema.
 
+	top bool // A path, query or form Directive names it.
+
 	Fields []Param // Struct fields.
 }
 
@@ -522,7 +524,7 @@ func parseRefValue(prog *Program, context, value, filePath string) (*Ref, error)
 		return params, nil
 	}
 
-	ref, shape, err := getReference(prog, context, false, value, filePath)
+	ref, shape, err := getReference(prog, context, true, false, value, filePath)
 	if err != nil {
 		return nil, fmt.Errorf("GetReference: %v", err)
 	}

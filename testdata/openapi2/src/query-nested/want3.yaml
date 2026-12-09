@@ -1,0 +1,40 @@
+openapi: 3.0.3
+info:
+  title: x
+  version: x
+paths:
+  /path:
+    get:
+      operationId: GET_path
+      parameters:
+        - name: in
+          in: query
+          schema:
+            $ref: '#/components/schemas/query-nested.inner'
+      responses:
+        "200":
+          description: 200 OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/query-nested.resp'
+components:
+  schemas:
+    query-nested.inner:
+      title: inner
+      type: object
+      properties:
+        a:
+          type: string
+    query-nested.inner2:
+      title: inner
+      type: object
+      properties:
+        jsonA:
+          type: string
+    query-nested.resp:
+      title: resp
+      type: object
+      properties:
+        in:
+          $ref: '#/components/schemas/query-nested.inner2'

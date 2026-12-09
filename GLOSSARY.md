@@ -21,9 +21,9 @@ A Go type resolved for one **Location**. One Go type used in two **Locations** g
 _Avoid_: ref, model
 
 **Definition**:
-A body **Reference** emitted as a named schema that other schemas point to. A slice or a wrapper of a type is not a **Definition** of its own: it points to the **Definition** of the type.
+A **Reference** emitted as a named schema that other schemas point to. The struct that a path, query or form **Directive** names is never a **Definition**: its fields become parameters. A slice or a wrapper of a type is not a **Definition** of its own: it points to the **Definition** of the type.
 _Avoid_: component, model, schema
 
 **Definition name**:
-The package base name and type name of a **Definition**, such as `shared.Request`. When two packages share a base name, their **Definitions** are numbered in the order the **Endpoints** first use them: `shared.Request`, `shared.Request2`.
+The package base name and type name of a **Definition**, such as `shared.Request`. When two **Definitions** share a base name, because they come from two packages or from two **Locations**, they are numbered in the order the **Endpoints** first use them: `shared.Request`, `shared.Request2`.
 _Avoid_: ref key, lookup

@@ -705,7 +705,7 @@ func TestGetReferenceDottedSlice(t *testing.T) {
 	defer func() { build.Default.GOPATH = orig }()
 	prog := NewProgram(false)
 
-	out, shape, err := getReference(prog, "req", false, "example.com/m.Items", "./testdata/src/a/a.go")
+	out, shape, err := getReference(prog, "req", false, false, "example.com/m.Items", "./testdata/src/a/a.go")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -753,7 +753,7 @@ func TestParseCommentPathStoredKey(t *testing.T) {
 	defer func() { build.Default.GOPATH = orig }()
 	prog := NewProgram(false)
 
-	if _, err := GetReference(prog, "path", false, "report.Nested", "./testdata/src/g/g.go"); err != nil {
+	if _, _, err := getReference(prog, "path", true, false, "report.Nested", "./testdata/src/g/g.go"); err != nil {
 		t.Fatal(err)
 	}
 	comment := "GET /x/{Num}\n\nPath: report.Nested\nResponse: {empty}\n"
