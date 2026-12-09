@@ -12,15 +12,15 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/resp-slice.resp'
+                type: array
+                items:
+                  $ref: '#/components/schemas/resp-slice.resp'
 components:
   schemas:
     resp-slice.resp:
-      type: array
-      items:
-        title: resp
-        description: resp docs.
-        type: object
-        properties:
-          foo:
-            type: string
+      title: resp
+      description: resp docs.
+      type: object
+      properties:
+        foo:
+          type: string

@@ -9,14 +9,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"slices"
 	"sort"
 	"strings"
 
 	"github.com/imdario/mergo"
 	"github.com/teamwork/kommentaar/docparse"
 	"github.com/teamwork/kommentaar/internal/yamlout"
-	"github.com/teamwork/utils/v2/goutil"
 )
 
 type (
@@ -200,23 +198,22 @@ func write(outFormat string, w io.Writer, prog *docparse.Program) error {
 	}
 
 	seenTags := map[string]struct{}{}
-	// track which defs are referenced so we can remove unreferenced ones, e.g embedded
-	// but also handle where it is both embedded and named
-	referencedDefs := map[string]struct{}{}
+	// The Definitions that the operations refer to, to emit them and the
+	// Definitions that they refer to in turn.
+	roots := map[string]struct{}{}
 	ref := func(s string) string {
-		s = strings.TrimPrefix(s, "#/definitions/")
-		referencedDefs[s] = struct{}{}
+		roots[s] = struct{}{}
 		return "#/definitions/" + s
 	}
 
 	// Add endpoints.
 	for _, e := range prog.Endpoints {
-		e.Path = prog.Config.Prefix + e.Path
+		path := prog.Config.Prefix + e.Path
 
 		op := Operation{
 			Summary:     e.Tagline,
 			Description: e.Info,
-			OperationID: makeID(e),
+			OperationID: makeID(e.Method, path),
 			Tags:        e.Tags,
 			Responses:   map[int]Response{},
 			Extend:      e.Extend,
@@ -230,21 +227,16 @@ func write(outFormat string, w io.Writer, prog *docparse.Program) error {
 
 		// Add path params.
 		if e.Request.Path != nil {
-			// TODO: Don't access prog.References directly. This probably
-			// shouldn't be there anyway.
-			ref := prog.References[e.Request.Path.Reference]
-
-			for name, p := range ref.Schema.Properties {
-				if p.OmitDoc {
-					// path is required, so just blank description.
-					p.Description = ""
-				}
-
+			params, err := prog.Parameters(e.Request.Path)
+			if err != nil {
+				return err
+			}
+			for _, p := range params {
 				op.Parameters = append(op.Parameters, Parameter{
-					Name:        name,
+					Name:        p.Name,
 					In:          "path",
-					Description: p.Description,
-					Type:        p.Type,
+					Description: p.Schema.Description,
+					Type:        p.Schema.Type,
 					Required:    true,
 				})
 			}
@@ -252,35 +244,12 @@ func write(outFormat string, w io.Writer, prog *docparse.Program) error {
 
 		// Add query params.
 		if e.Request.Query != nil {
-			// TODO: Don't access prog.References directly. This probably
-			// shouldn't be there anyway.
-			ref := prog.References[e.Request.Query.Reference]
-
-			for _, f := range ref.Fields {
-				// TODO: this should be done in docparse.
-				f.Name = goutil.TagName(f.KindField, "query")
-				if f.Name == "-" {
-					continue
-				}
-
-				schema := ref.Schema.Properties[f.Name]
-				if schema == nil {
-					return fmt.Errorf("schema is nil for query field %q in %q",
-						f.Name, e.Request.Query.Reference)
-				}
-				if schema.OmitDoc {
-					continue
-				}
-
-				queryType := schema.Type
-				if len(queryType) == 0 {
-					// if the parameter is a struct, and not mapped,
-					// we should fallback to a string to have a valid swagger file
-					// (we can not have a field without schema nor type )
-					queryType = "string"
-				}
-
-				items := schema.Items
+			params, err := prog.Parameters(e.Request.Query)
+			if err != nil {
+				return err
+			}
+			for _, p := range params {
+				items := p.Schema.Items
 				if items != nil && len(items.Reference) != 0 {
 					// in swagger 2.0, arrays in the query can only
 					// contain basic type, so, if it holds a reference
@@ -289,75 +258,26 @@ func write(outFormat string, w io.Writer, prog *docparse.Program) error {
 						Type: "string",
 					}
 				}
-
-				op.Parameters = append(op.Parameters, Parameter{
-					Name:        f.Name,
-					In:          "query",
-					Description: schema.Description,
-					Type:        queryType,
-					Items:       items,
-					Required:    slices.Contains(ref.Schema.Required, f.Name),
-					Readonly:    schema.Readonly,
-					Enum:        schema.Enum,
-					Default:     schema.Default,
-					Minimum:     schema.Minimum,
-					Maximum:     schema.Maximum,
-					Format:      schema.Format,
-				})
+				op.Parameters = append(op.Parameters, valueParameter(p, "query", items))
 			}
 		}
 
 		// Add form params,
 		if e.Request.Form != nil {
-			// TODO: Don't access prog.References directly. This probably
-			// shouldn't be there anyway.
-			ref := prog.References[e.Request.Form.Reference]
-
-			for _, f := range ref.Fields {
-				// TODO: this should be done in docparse
-				f.Name = goutil.TagName(f.KindField, "form")
-				if f.Name == "-" {
-					continue
-				}
-
-				schema := ref.Schema.Properties[f.Name]
-				if schema == nil {
-					return fmt.Errorf("schema is nil for form field %q in %q",
-						f.Name, e.Request.Query.Reference)
-				}
-				if schema.OmitDoc {
-					continue
-				}
-
-				formType := schema.Type
-				if len(formType) == 0 {
-					// if the parameter is a struct, and not mapped,
-					// we should fallback to a string to have a valid swagger file
-					// (we can not have a field without schema nor type )
-					formType = "string"
-				}
-				op.Parameters = append(op.Parameters, Parameter{
-					Name:        f.Name,
-					In:          "formData",
-					Description: schema.Description,
-					Type:        formType,
-					Items:       schema.Items,
-					Required:    slices.Contains(ref.Schema.Required, f.Name),
-					Readonly:    schema.Readonly,
-					Enum:        schema.Enum,
-					Default:     schema.Default,
-					Minimum:     schema.Minimum,
-					Maximum:     schema.Maximum,
-					Format:      schema.Format,
-				})
+			params, err := prog.Parameters(e.Request.Form)
+			if err != nil {
+				return err
+			}
+			for _, p := range params {
+				op.Parameters = append(op.Parameters, valueParameter(p, "formData", p.Schema.Items))
 			}
 			op.Consumes = append(op.Consumes, "application/x-www-form-urlencoded")
 		}
 
 		// Add any {..} parameters in the path to the parameter list if they
 		// haven't been specified manually in e.Request.Path.
-		if strings.Contains(e.Path, "{") && e.Request.Path == nil {
-			for _, param := range docparse.PathParams(e.Path) {
+		if strings.Contains(path, "{") && e.Request.Path == nil {
+			for _, param := range docparse.PathParams(path) {
 				param = strings.Trim(param, "{}")
 				op.Parameters = append(op.Parameters, Parameter{
 					Name: param,
@@ -376,9 +296,7 @@ func write(outFormat string, w io.Writer, prog *docparse.Program) error {
 				In:          "body",
 				Description: e.Request.Body.Description,
 				Required:    true,
-				Schema: &docparse.Schema{
-					Reference: ref(e.Request.Body.Reference),
-				},
+				Schema:      prog.BodySchema(e.Request.Body, ref),
 			})
 			op.Consumes = append(op.Consumes, e.Request.ContentType)
 		}
@@ -402,13 +320,9 @@ func write(outFormat string, w io.Writer, prog *docparse.Program) error {
 
 			// Link reference.
 			if resp.Body != nil && resp.Body.Reference != "" {
-				r.Schema = &docparse.Schema{
-					Reference: ref(resp.Body.Reference),
-				}
+				r.Schema = prog.BodySchema(resp.Body, ref)
 			} else if dr, ok := prog.Config.DefaultResponse[code]; ok {
-				r.Schema = &docparse.Schema{
-					Reference: ref(dr.Body.Reference),
-				}
+				r.Schema = prog.BodySchema(dr.Body, ref)
 				if dr.ContentType != "" {
 					resp.ContentType = dr.ContentType
 				}
@@ -420,23 +334,23 @@ func write(outFormat string, w io.Writer, prog *docparse.Program) error {
 
 		sort.Strings(op.Produces)
 
-		if out.Paths[e.Path] == nil {
-			out.Paths[e.Path] = &Path{}
+		if out.Paths[path] == nil {
+			out.Paths[path] = &Path{}
 		}
 
 		switch e.Method {
 		case http.MethodGet:
-			out.Paths[e.Path].Get = &op
+			out.Paths[path].Get = &op
 		case http.MethodPost:
-			out.Paths[e.Path].Post = &op
+			out.Paths[path].Post = &op
 		case http.MethodPut:
-			out.Paths[e.Path].Put = &op
+			out.Paths[path].Put = &op
 		case http.MethodPatch:
-			out.Paths[e.Path].Patch = &op
+			out.Paths[path].Patch = &op
 		case http.MethodDelete:
-			out.Paths[e.Path].Delete = &op
+			out.Paths[path].Delete = &op
 		case http.MethodHead:
-			out.Paths[e.Path].Head = &op
+			out.Paths[path].Head = &op
 		default:
 			return fmt.Errorf("unknown method: %#v", e.Method)
 		}
@@ -453,19 +367,18 @@ func write(outFormat string, w io.Writer, prog *docparse.Program) error {
 	}
 
 	// Add definitions.
-	for k, v := range prog.References {
+	for k, v := range prog.Reachable(roots) {
 		if v.Schema == nil {
 			return fmt.Errorf("schema is nil for %q", k)
 		}
-		prefixPropertyReferences(v.Schema.Properties, ref)
-		swaggerNullable(v.Schema)
+		v.Schema.Walk(func(s *docparse.Schema) {
+			if s.Reference != "" {
+				s.Reference = "#/definitions/" + s.Reference
+			}
+			degradeComposition(s)
+			swaggerNullable(s)
+		})
 		out.Definitions[k] = *v.Schema
-	}
-	// Remove unreferenced definitions.
-	for k := range out.Definitions {
-		if _, ok := referencedDefs[k]; !ok {
-			delete(out.Definitions, k)
-		}
 	}
 
 	var (
@@ -494,9 +407,33 @@ func write(outFormat string, w io.Writer, prog *docparse.Program) error {
 	return err
 }
 
-func makeID(e *docparse.Endpoint) string {
-	return strings.Replace(fmt.Sprintf("%v_%v", e.Method,
-		strings.ReplaceAll(e.Path, "/", "_")), "__", "_", 1)
+func makeID(method, path string) string {
+	return strings.Replace(fmt.Sprintf("%v_%v", method,
+		strings.ReplaceAll(path, "/", "_")), "__", "_", 1)
+}
+
+// valueParameter gives the query or formData parameter p, with items as its
+// array items.
+func valueParameter(p docparse.Parameter, in string, items *docparse.Schema) Parameter {
+	typ := p.Schema.Type
+	if typ == "" {
+		// A struct that is not mapped has no type, and Swagger 2.0 needs one.
+		typ = "string"
+	}
+	return Parameter{
+		Name:        p.Name,
+		In:          in,
+		Description: p.Schema.Description,
+		Type:        typ,
+		Items:       items,
+		Required:    p.Required,
+		Readonly:    p.Schema.Readonly,
+		Enum:        p.Schema.Enum,
+		Default:     p.Schema.Default,
+		Minimum:     p.Schema.Minimum,
+		Maximum:     p.Schema.Maximum,
+		Format:      p.Schema.Format,
+	}
 }
 
 func appendIfNotExists(xs []string, y string) []string {
@@ -506,40 +443,6 @@ func appendIfNotExists(xs []string, y string) []string {
 		}
 	}
 	return append(xs, y)
-}
-
-func prefixPropertyReferences(properties map[string]*docparse.Schema, getRef func(string) string) {
-	var rm []string
-	for k, s := range properties {
-		prefixSchemaReferences(s, getRef)
-
-		if s.OmitDoc {
-			rm = append(rm, k)
-		}
-	}
-
-	for _, r := range rm {
-		delete(properties, r)
-	}
-}
-
-// prefixSchemaReferences rewrites all `$ref` strings inside a schema (including
-// nested items, additionalProperties, and properties) to their fully-qualified
-// `#/definitions/...` form. It also degrades any {oneof: ...}/{anyof: ...}
-// alternatives, which Swagger 2.0 cannot express.
-func prefixSchemaReferences(s *docparse.Schema, getRef func(string) string) {
-	if s == nil {
-		return
-	}
-	if s.Reference != "" {
-		s.Reference = getRef(s.Reference)
-	}
-	degradeComposition(s)
-	prefixSchemaReferences(s.Items, getRef)
-	prefixSchemaReferences(s.AdditionalProperties, getRef)
-	if s.Properties != nil {
-		prefixPropertyReferences(s.Properties, getRef)
-	}
 }
 
 // degradeComposition removes `oneOf`/`anyOf` and records the alternatives in
@@ -585,18 +488,10 @@ func appendSentence(existing, add string) string {
 }
 
 // swaggerNullable rewrites the OpenAPI 3 "nullable" keyword to the "x-nullable"
-// vendor extension Swagger 2.0 uses for the same thing, throughout a schema.
+// vendor extension Swagger 2.0 uses for the same thing.
 func swaggerNullable(s *docparse.Schema) {
-	if s == nil {
-		return
-	}
 	if s.Nullable != nil {
 		s.XNullable = s.Nullable
 		s.Nullable = nil
-	}
-	swaggerNullable(s.Items)
-	swaggerNullable(s.AdditionalProperties)
-	for _, p := range s.Properties {
-		swaggerNullable(p)
 	}
 }

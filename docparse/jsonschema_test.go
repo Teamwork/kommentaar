@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"go/ast"
-	"go/build"
 	"go/parser"
 	"go/token"
 	"os"
@@ -55,8 +54,8 @@ func TestFieldToProperty(t *testing.T) {
 		}},
 	}
 
-	build.Default.GOPATH = "./testdata"
-	ts, _, _, err := findType("./testdata/src/a/a.go", "a", "foo")
+	useTestdataGOPATH(t)
+	ts, _, _, err := newTypeSource().findType("./testdata/src/a/a.go", "a", "foo")
 	if err != nil {
 		t.Fatalf("could not parse file: %v", err)
 	}
@@ -134,7 +133,7 @@ func TestFieldToProperty(t *testing.T) {
 
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
-				ts, _, _, err := findType("./testdata/src/a/a.go", "a", "mapped")
+				ts, _, _, err := newTypeSource().findType("./testdata/src/a/a.go", "a", "mapped")
 				if err != nil {
 					t.Fatalf("could not parse file: %v", err)
 				}
@@ -175,7 +174,7 @@ func TestFieldToProperty(t *testing.T) {
 		}
 
 		prog := NewProgram(false)
-		ts, _, _, err := findType("./testdata/src/a/a.go", "a", "withExternalEnum")
+		ts, _, _, err := prog.types.findType("./testdata/src/a/a.go", "a", "withExternalEnum")
 		if err != nil {
 			t.Fatalf("could not parse file: %v", err)
 		}
@@ -209,7 +208,7 @@ func TestFieldToProperty(t *testing.T) {
 
 	t.Run("nested", func(t *testing.T) {
 		prog := NewProgram(false)
-		ts, _, _, err := findType("./testdata/src/a/a.go", "a", "nested")
+		ts, _, _, err := prog.types.findType("./testdata/src/a/a.go", "a", "nested")
 		if err != nil {
 			t.Fatalf("could not parse file: %v", err)
 		}
@@ -469,7 +468,7 @@ func TestReadAndUnmarshalSchemaFile(t *testing.T) {
 	}
 }
 
-func TestResolveMap(t *testing.T) {
+func TestFieldToSchemaMaps(t *testing.T) {
 	want := map[string]*Schema{
 		"prim":   {Type: "object", AdditionalProperties: &Schema{Type: "integer"}},
 		"primP":  {Type: "object", AdditionalProperties: &Schema{Type: "integer"}},
@@ -482,9 +481,11 @@ func TestResolveMap(t *testing.T) {
 			Type: "object", AdditionalProperties: &Schema{Reference: "a.bar"}}},
 		"sliceOfMap": {Type: "object", AdditionalProperties: &Schema{
 			Type: "array", Items: &Schema{Reference: "mail.Address"}}},
-		"aliasPkg": {Type: "object", AdditionalProperties: &Schema{Reference: "c.Nested"}},
-		"aliasPkgSlice": {Type: "object", AdditionalProperties: &Schema{
-			Type: "array", Items: &Schema{Reference: "c.Nested"}}},
+		"aliasPkg": {Description: "aliasPkg holds a type that the file reaches through an import alias.",
+			Type: "object", AdditionalProperties: &Schema{Reference: "c.Nested"}},
+		"aliasPkgSlice": {Description: "aliasPkgSlice holds the same type in a slice.",
+			Type: "object", AdditionalProperties: &Schema{
+				Type: "array", Items: &Schema{Reference: "c.Nested"}}},
 		"namedSlice": {Type: "object", AdditionalProperties: &Schema{
 			Type: "array", Items: &Schema{Reference: "a.bar"}}},
 		"aliasNamedSlice": {Type: "object", AdditionalProperties: &Schema{
@@ -492,11 +493,12 @@ func TestResolveMap(t *testing.T) {
 		"dotted": {Type: "object", AdditionalProperties: &Schema{Reference: "m.Item"}},
 		"dottedSlice": {Type: "object", AdditionalProperties: &Schema{
 			Type: "array", Items: &Schema{Reference: "m.Item"}}},
-		"selfRef": {Type: "object", AdditionalProperties: &Schema{Reference: "c.Tree"}},
+		"selfRef":     {Type: "object", AdditionalProperties: &Schema{Reference: "c.Tree"}},
+		"namedString": {Type: "object", AdditionalProperties: &Schema{Type: "string"}},
 	}
 
-	build.Default.GOPATH = "./testdata"
-	ts, _, _, err := findType("./testdata/src/a/a.go", "a", "maps")
+	useTestdataGOPATH(t)
+	ts, _, _, err := newTypeSource().findType("./testdata/src/a/a.go", "a", "maps")
 	if err != nil {
 		t.Fatalf("could not parse file: %v", err)
 	}
@@ -509,24 +511,19 @@ func TestResolveMap(t *testing.T) {
 	for _, f := range st.Fields.List {
 		name := f.Names[0].Name
 		t.Run(name, func(t *testing.T) {
-			typ, ok := f.Type.(*ast.MapType)
-			if !ok {
-				t.Fatalf("%v is not a map but a %T", name, f.Type)
-			}
-
 			w, ok := want[name]
 			if !ok {
 				t.Fatalf("no test case for %v", name)
 			}
 
 			prog := NewProgram(false)
-			out := &Schema{}
 			ref := Reference{
 				Package: "a",
 				File:    "./testdata/src/a/a.go",
 				Context: "req",
 			}
-			if err := resolveMap(prog, "json", ref, "a", out, typ, nil); err != nil {
+			out, err := fieldToSchema(prog, name, "json", ref, f, nil)
+			if err != nil {
 				t.Fatal(err)
 			}
 
@@ -540,10 +537,12 @@ func TestResolveMap(t *testing.T) {
 
 // TestResolveMapStoredReference makes sure that a second map of a stored type
 // takes the stored definition. The type is on a dotted import path, which
-// GetReference does not find in prog.References by its full lookup.
-func TestResolveMapStoredReference(t *testing.T) {
-	build.Default.GOPATH = "./testdata"
-	ts, _, _, err := findType("./testdata/src/a/a.go", "a", "maps")
+// GetReference does not find in prog.references by its full lookup.
+// TestFieldToSchemaMapFirstLocation covers a map value type that a request and
+// then a response use: its Reference keeps the Location of its first use.
+func TestFieldToSchemaMapFirstLocation(t *testing.T) {
+	useTestdataGOPATH(t)
+	ts, _, _, err := newTypeSource().findType("./testdata/src/a/a.go", "a", "maps")
 	if err != nil {
 		t.Fatalf("could not parse file: %v", err)
 	}
@@ -553,33 +552,33 @@ func TestResolveMapStoredReference(t *testing.T) {
 		t.Fatal("not a struct?!")
 	}
 
-	var typ *ast.MapType
+	var field *ast.Field
 	for _, f := range st.Fields.List {
 		if f.Names[0].Name == "dotted" {
-			typ, _ = f.Type.(*ast.MapType)
+			field = f
 		}
 	}
-	if typ == nil {
+	if field == nil {
 		t.Fatal("no dotted map field")
 	}
 
 	prog := NewProgram(false)
 	for _, ctx := range []string{"req", "resp"} {
-		out := &Schema{}
 		ref := Reference{Package: "a", File: "./testdata/src/a/a.go", Context: ctx}
-		if err := resolveMap(prog, "json", ref, "a", out, typ, nil); err != nil {
+		out, err := fieldToSchema(prog, "dotted", "json", ref, field, nil)
+		if err != nil {
 			t.Fatalf("%v: %v", ctx, err)
 		}
 		assertReferencesDefined(t, prog, out)
 	}
 
-	if got := prog.References["m.Item"].Context; got != "req" {
+	if got := prog.references["m.Item"].Context; got != "req" {
 		t.Errorf("m.Item context = %q, want %q", got, "req")
 	}
 }
 
 // assertReferencesDefined reports every $ref in s that has no definition in
-// prog.References. A reference that nothing defines gives an unusable
+// prog.references. A reference that nothing defines gives an unusable
 // document.
 func assertReferencesDefined(t *testing.T, prog *Program, s *Schema) {
 	t.Helper()
@@ -587,7 +586,7 @@ func assertReferencesDefined(t *testing.T, prog *Program, s *Schema) {
 		return
 	}
 	if s.Reference != "" {
-		if _, ok := prog.References[s.Reference]; !ok {
+		if _, ok := prog.references[s.Reference]; !ok {
 			t.Errorf("no definition for reference %q; defined: %v",
 				s.Reference, referenceNames(prog))
 		}
@@ -596,7 +595,7 @@ func assertReferencesDefined(t *testing.T, prog *Program, s *Schema) {
 	assertReferencesDefined(t, prog, s.Items)
 }
 
-func fieldNames(fields []Param) []string {
+func fieldNames(fields []structField) []string {
 	names := make([]string, 0, len(fields))
 	for _, f := range fields {
 		names = append(names, f.Name)
@@ -606,8 +605,8 @@ func fieldNames(fields []Param) []string {
 }
 
 func referenceNames(prog *Program) []string {
-	names := make([]string, 0, len(prog.References))
-	for name := range prog.References {
+	names := make([]string, 0, len(prog.references))
+	for name := range prog.references {
 		names = append(names, name)
 	}
 	sort.Strings(names)
@@ -618,9 +617,9 @@ func referenceNames(prog *Program) []string {
 // from two packages that share a base name get one reference each. Both
 // resolve through the same Program, which is where GetReference renames the
 // second definition.
-func TestResolveMapPackageCollision(t *testing.T) {
-	build.Default.GOPATH = "./testdata"
-	ts, _, _, err := findType("./testdata/src/a/a.go", "a", "mapsCollide")
+func TestFieldToSchemaMapPackageCollision(t *testing.T) {
+	useTestdataGOPATH(t)
+	ts, _, _, err := newTypeSource().findType("./testdata/src/a/a.go", "a", "mapsCollide")
 	if err != nil {
 		t.Fatalf("could not parse file: %v", err)
 	}
@@ -638,17 +637,11 @@ func TestResolveMapPackageCollision(t *testing.T) {
 	prog := NewProgram(false)
 	for _, f := range st.Fields.List {
 		name := f.Names[0].Name
-		typ, ok := f.Type.(*ast.MapType)
-		if !ok {
-			t.Fatalf("%v is not a map but a %T", name, f.Type)
-		}
-
-		out := &Schema{}
-		err := resolveMap(prog, "json", Reference{
+		out, err := fieldToSchema(prog, name, "json", Reference{
 			Package: "a",
 			File:    "./testdata/src/a/a.go",
 			Context: "req",
-		}, "a", out, typ, nil)
+		}, f, nil)
 		if err != nil {
 			t.Fatalf("%v: %v", name, err)
 		}
@@ -661,7 +654,7 @@ func TestResolveMapPackageCollision(t *testing.T) {
 		if got != want[name].ref {
 			t.Errorf("%v: reference = %q, want %q", name, got, want[name].ref)
 		}
-		if pkg := prog.References[got].Package; pkg != want[name].pkg {
+		if pkg := prog.references[got].Package; pkg != want[name].pkg {
 			t.Errorf("%v: %q is from package %q, want %q", name, got, pkg, want[name].pkg)
 		}
 	}
@@ -671,10 +664,8 @@ func TestResolveMapPackageCollision(t *testing.T) {
 // field and a slice element each get their own $ref when their type's base
 // name collides with a type from another package.
 func TestFieldToPropertyPackageCollision(t *testing.T) {
-	orig := build.Default.GOPATH
-	build.Default.GOPATH = "./testdata"
-	defer func() { build.Default.GOPATH = orig }()
-	ts, _, _, err := findType("./testdata/src/a/a.go", "a", "collide")
+	useTestdataGOPATH(t)
+	ts, _, _, err := newTypeSource().findType("./testdata/src/a/a.go", "a", "collide")
 	if err != nil {
 		t.Fatalf("could not parse file: %v", err)
 	}
@@ -713,11 +704,11 @@ func TestFieldToPropertyPackageCollision(t *testing.T) {
 		if got != want[name].ref {
 			t.Errorf("%v: reference = %q, want %q", name, got, want[name].ref)
 		}
-		stored := prog.References[got]
+		stored := prog.references[got]
 		if stored.Package != want[name].pkg {
 			t.Errorf("%v: %q is from package %q, want %q", name, got, stored.Package, want[name].pkg)
 		}
-		if fields := fieldNames(stored.Fields); !reflect.DeepEqual(fields, want[name].fields) {
+		if fields := fieldNames(stored.fields); !reflect.DeepEqual(fields, want[name].fields) {
 			t.Errorf("%v: %q fields = %v, want %v", name, got, fields, want[name].fields)
 		}
 	}
@@ -727,9 +718,7 @@ func TestFieldToPropertyPackageCollision(t *testing.T) {
 // the fields of the type that its own package declares, not a type from
 // another package that shares its base name.
 func TestFieldToPropertyGenerics(t *testing.T) {
-	orig := build.Default.GOPATH
-	build.Default.GOPATH = "./testdata"
-	defer func() { build.Default.GOPATH = orig }()
+	useTestdataGOPATH(t)
 
 	box := func(ref string) *Schema {
 		return &Schema{Type: "object", Properties: map[string]*Schema{
@@ -789,7 +778,7 @@ func TestFieldToPropertyGenerics(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.typ+"/"+tc.field, func(t *testing.T) {
-			ts, _, _, err := findType("./testdata/src/gen/gen.go", "gen", tc.typ)
+			ts, _, _, err := newTypeSource().findType("./testdata/src/gen/gen.go", "gen", tc.typ)
 			if err != nil {
 				t.Fatalf("could not parse file: %v", err)
 			}
@@ -825,9 +814,7 @@ func TestFieldToPropertyGenerics(t *testing.T) {
 }
 
 func TestGetReferenceEmbedPackageCollision(t *testing.T) {
-	orig := build.Default.GOPATH
-	build.Default.GOPATH = "./testdata"
-	defer func() { build.Default.GOPATH = orig }()
+	useTestdataGOPATH(t)
 	prog := NewProgram(false)
 	prog.Config.StructTag = "json"
 
@@ -840,21 +827,21 @@ func TestGetReferenceEmbedPackageCollision(t *testing.T) {
 		t.Fatalf("collideEmbedSecond: %v", err)
 	}
 
-	if got, want := fieldNames(first.Fields), []string{"Str"}; !reflect.DeepEqual(got, want) {
+	if got, want := fieldNames(first.fields), []string{"Str"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("collideEmbedFirst fields = %v, want %v", got, want)
 	}
-	if got, want := fieldNames(second.Fields), []string{"Num"}; !reflect.DeepEqual(got, want) {
+	if got, want := fieldNames(second.fields), []string{"Num"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("collideEmbedSecond fields = %v, want %v", got, want)
 	}
 
-	nested1, ok := prog.References["report.Nested"]
+	nested1, ok := prog.references["report.Nested"]
 	if !ok || nested1.Package != "repa/report" {
 		t.Errorf("report.Nested = %+v, want Package %q", nested1, "repa/report")
 	}
 	if nested1.Context != "req" {
 		t.Errorf("report.Nested context = %q, want %q", nested1.Context, "req")
 	}
-	nested2, ok := prog.References["report.Nested2"]
+	nested2, ok := prog.references["report.Nested2"]
 	if !ok || nested2.Package != "repb/report" {
 		t.Errorf("report.Nested2 = %+v, want Package %q", nested2, "repb/report")
 	}
@@ -867,9 +854,7 @@ func TestGetReferenceEmbedPackageCollision(t *testing.T) {
 // field type gets to the caller. A map value is the exception: resolveMap
 // gives an open object.
 func TestInvalidNestedReference(t *testing.T) {
-	orig := build.Default.GOPATH
-	build.Default.GOPATH = "./testdata"
-	defer func() { build.Default.GOPATH = orig }()
+	useTestdataGOPATH(t)
 
 	t.Run("findNested", func(t *testing.T) {
 		prog := NewProgram(false)
@@ -889,7 +874,7 @@ func TestInvalidNestedReference(t *testing.T) {
 		}
 	})
 
-	ts, _, _, err := findType("./testdata/src/a/a.go", "a", "invalidRefs")
+	ts, _, _, err := newTypeSource().findType("./testdata/src/a/a.go", "a", "invalidRefs")
 	if err != nil {
 		t.Fatalf("could not parse file: %v", err)
 	}
@@ -923,7 +908,9 @@ func TestInvalidNestedReference(t *testing.T) {
 	}
 }
 
-func TestSetTagsCustomSchema(t *testing.T) {
+// TestFieldToSchemaCustomSchema covers a {schema: path} tag, whose file gives
+// the schema of the field, together with the {required} tag.
+func TestFieldToSchemaCustomSchema(t *testing.T) {
 	dir := t.TempDir()
 	files := map[string]string{
 		"s.yaml":    "type: object\nrequired: [id]\nproperties:\n  id:\n    type: integer\n",
@@ -948,8 +935,18 @@ func TestSetTagsCustomSchema(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			var p Schema
-			if err := setTags("f", filepath.Join(dir, "in.go"), &p, tc.tags); err != nil {
+			doc := ""
+			for _, tag := range tc.tags {
+				doc += " {" + tag + "}"
+			}
+			f := &ast.Field{
+				Names: []*ast.Ident{{Name: "F"}},
+				Type:  &ast.Ident{Name: "string"},
+				Doc:   &ast.CommentGroup{List: []*ast.Comment{{Text: "//" + doc}}},
+			}
+			p, err := fieldToSchema(NewProgram(false), "f", "json",
+				Reference{File: filepath.Join(dir, "in.go"), Context: "resp"}, f, nil)
+			if err != nil {
 				t.Fatal(err)
 			}
 			if !reflect.DeepEqual(p.Required, tc.wantRequired) {

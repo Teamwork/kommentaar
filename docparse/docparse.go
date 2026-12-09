@@ -24,9 +24,10 @@ import (
 type Program struct {
 	Config     Config
 	Endpoints  []*Endpoint
-	References map[string]Reference
+	references map[string]Reference // By key: see referenceLookup.
 
 	jsonKeys map[string]map[string]jsonKey // By reference lookup.
+	types    *typeSource
 }
 
 // Config for the program.
@@ -73,13 +74,10 @@ type DefaultResponse struct {
 func NewProgram(dbg bool) *Program {
 	printDebug = dbg
 
-	// Clear cache; otherwise tests with -count 2 fail.
-	// TODO: figure out why; should work really.
-	declsCache = make(map[string][]declCache)
-
 	return &Program{
-		References: make(map[string]Reference),
+		references: make(map[string]Reference),
 		jsonKeys:   make(map[string]map[string]jsonKey),
+		types:      newTypeSource(),
 		Config: Config{
 			DefaultRequestCt:  "application/json",
 			DefaultResponseCt: "application/json",
@@ -90,6 +88,24 @@ func NewProgram(dbg bool) *Program {
 			Debug: dbg,
 		},
 	}
+}
+
+// Reference gives the Reference that a Ref names.
+func (prog *Program) Reference(key string) (Reference, bool) {
+	ref, ok := prog.references[key]
+	return ref, ok
+}
+
+// Definitions gives every Reference that can be a Definition, by Definition
+// name.
+func (prog *Program) Definitions() map[string]Reference {
+	defs := make(map[string]Reference, len(prog.references))
+	for k, ref := range prog.references {
+		if !ref.top {
+			defs[k] = ref
+		}
+	}
+	return defs
 }
 
 var printDebug bool
@@ -135,19 +151,32 @@ type Ref struct {
 	// it looks pretties in the pretty.Print() output. May not want to keep
 	// this.
 	Reference string // *Reference
+	IsSlice   bool   // The body is a slice of Reference.
+	Wrapper   string // The body wraps Reference in an object with this key.
 }
 
-// Param is a path, query, or form parameter.
-type Param struct {
-	Name string // Parameter name
-	// Info     string   // Detailed description
-	// Required bool     // Is this required to always be sent?
-	// Kind     string   // Type information
-	// KindEnum []string // Enum fields, only when Kind=enum.
-	// Format   string   // Format, such as "email", "date", etc.
-	// Ref      string   // Reference something else; for Kind=struct and Kind=array.
+// BodySchema gives the schema of a body Ref: a $ref to its Definition, inside
+// an array or a wrapper object when the Directive asks for one. refName gives
+// the $ref value of a Definition name.
+func (prog *Program) BodySchema(r *Ref, refName func(string) string) *Schema {
+	s := &Schema{Reference: refName(r.Reference)}
+	if r.IsSlice {
+		s = &Schema{Type: "array", Items: s}
+	}
+	if r.Wrapper != "" {
+		s = &Schema{
+			Title:      prog.references[r.Reference].Name,
+			Type:       "object",
+			Properties: map[string]*Schema{r.Wrapper: s},
+		}
+	}
+	return s
+}
 
-	KindField *ast.Field // Type information from struct field.
+// structField is a field of a struct that a Reference names.
+type structField struct {
+	Name      string
+	KindField *ast.Field
 }
 
 // Reference to a Go struct.
@@ -159,11 +188,11 @@ type Reference struct {
 	Info    string  // Comment of the struct itself.
 	Context string  // Context we found it: path, query, form, req, resp.
 	IsEmbed bool    // Is an embedded struct.
-	IsSlice bool    // Is a slice
-	Wrapper string  // Name of json obj to wrap Schema in
 	Schema  *Schema // JSON schema.
 
-	Fields []Param // Struct fields.
+	top bool // A path, query or form Directive names it.
+
+	fields []structField // Struct fields.
 }
 
 const (
@@ -255,9 +284,9 @@ func parseComment(prog *Program, comment, _, filePath string) ([]*Endpoint, int,
 				e.Request.Path, err = parseRefValue(prog, "path", h[2], filePath)
 
 				if err == nil {
-					pathRef := prog.References[e.Request.Path.Reference]
+					pathRef := prog.references[e.Request.Path.Reference]
 					pp := PathParams(e.Path)
-					for _, p := range pathRef.Fields {
+					for _, p := range pathRef.fields {
 						name := goutil.TagName(p.KindField, "path") // TODO: hardcoded path
 						if name == "-" {
 							continue
@@ -365,7 +394,7 @@ func parseComment(prog *Program, comment, _, filePath string) ([]*Endpoint, int,
 
 			lookup := m[1:] // strip "$"
 			name, pkg := ParseLookup(lookup, filePath)
-			vs, _, _, err := findValue(filePath, pkg, name)
+			vs, _, _, err := prog.types.findValue(filePath, pkg, name)
 			if err != nil {
 				expandErr = fmt.Errorf("%s: findValue: %v", m, err)
 				return ""
@@ -504,10 +533,12 @@ func parseRefValue(prog *Program, context, value, filePath string) (*Ref, error)
 		return params, nil
 	}
 
-	ref, err := GetReference(prog, context, false, value, filePath)
+	ref, shape, err := getReference(prog, context, true, false, value, filePath)
 	if err != nil {
 		return nil, fmt.Errorf("GetReference: %v", err)
 	}
+	params.IsSlice = shape.isSlice
+	params.Wrapper = shape.wrapper
 
 	// We store it as a path for now, as that's easier to debug in the
 	// intermediate format (otherwise pretty.Print() show the full object, which

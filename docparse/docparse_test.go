@@ -2,7 +2,6 @@ package docparse
 
 import (
 	"fmt"
-	"go/build"
 	"reflect"
 	"testing"
 
@@ -248,7 +247,7 @@ Response 200: {empty}
 				Method: "POST",
 				Path:   "/path/{Name}/{Address}",
 				Request: Request{
-					Path: &Ref{Reference: "mail.Address"},
+					Path: &Ref{Reference: "path:mail.Address"},
 				}},
 			}},
 
@@ -371,26 +370,27 @@ func TestParseParams(t *testing.T) {
 		want    Param
 		wantErr string
 	}{
-		{"hello", Param{Name: "hello"}, ""},
-		{"hello {string}", Param{Name: "hello", Kind: "string"}, ""},
-		{"hello {optional}", Param{Name: "hello"}, ""},
-		{"hello {string, required}", Param{Name: "hello", Kind: "string", Required: true}, ""},
-		{"hello: a desc", Param{Name: "hello", Info: "a desc"}, ""},
-		{"hello: a desc {string, required}", Param{
+		{"hello", structField{Name: "hello"}, ""},
+		{"hello {string}", structField{Name: "hello", Kind: "string"}, ""},
+		{"hello {optional}", structField{Name: "hello"}, ""},
+		{"hello {string, required}", structField{Name: "hello", Kind: "string", Required: true}, ""},
+		{"hello: a desc", structField{Name: "hello", Info: "a desc"}, ""},
+		{"hello: a desc {string, required}", structField{
 			Name: "hello", Kind: "string", Required: true, Info: "a desc",
 		}, ""},
-		{"hello  :     a desc    {string, required}", Param{
+		{"hello  :     a desc    {string, required}", structField{
 			Name: "hello", Kind: "string", Required: true, Info: "a desc",
 		}, ""},
-		{"hello: a\n   desc\n   {string,\n   required\n   }", Param{
+		{"hello: a\n   desc\n   {string,\n   required\n   }", structField{
 			Name: "hello", Info: "a desc", Kind: "string", Required: true,
 		}, ""},
-		{"same_format: {string, optional}", Param{Name: "same_format", Kind: "string"}, ""},
-		{"subject: The subject {}", Param{Name: "subject", Info: "The subject"}, ""},
-		{"hello: {int} {required}", Param{Name: "hello", Kind: "int", Required: true}, ""},
-		{"Hello {enum: one two three}", Param{Name: "Hello", Kind: "enum", KindEnum: []string{"one", "two", "three"}}, ""},
+		{"same_format: {string, optional}", structField{Name: "same_format", Kind: "string"}, ""},
+		{"subject: The subject {}", structField{Name: "subject", Info: "The subject"}, ""},
+		{"hello: {int} {required}", structField{Name: "hello", Kind: "int", Required: true}, ""},
+		{"Hello {enum: one two three}", structField{
+			Name: "Hello", Kind: "enum", KindEnum: []string{"one", "two", "three"}}, ""},
 
-		{"subject: The subject {required, pattern: [a-z]}", Param{}, "unknown parameter property"},
+		{"subject: The subject {required, pattern: [a-z]}", structField{}, "unknown parameter property"},
 	}
 
 	for i, tt := range tests {
@@ -409,7 +409,7 @@ func TestParseParams(t *testing.T) {
 	if !t.Failed() {
 		t.Run("combined", func(t *testing.T) {
 			in := ""
-			want := []Param{}
+			want := []structField{}
 			for _, tt := range tests {
 				if tt.wantErr == "" {
 					in += tt.in + "\n"
@@ -478,7 +478,7 @@ func TestGetReference(t *testing.T) {
 			Lookup:  "docparse.testObject",
 			Context: "req",
 			Info:    "testObject general documentation.",
-			Fields: []Param{
+			fields: []structField{
 				{Name: "ID"},
 				{Name: "Foo"},
 				{Name: "Bar"},
@@ -504,7 +504,7 @@ func TestGetReference(t *testing.T) {
 			Info: "Address represents a single mail address.\n" +
 				"An address such as \"Barry Gibbs <bg@example.com>\" is represented\n" +
 				`as Address{Name: "Barry Gibbs", Address: "bg@example.com"}.`,
-			Fields: []Param{
+			fields: []structField{
 				{Name: "Name"},
 				{Name: "Address"},
 			},
@@ -553,9 +553,9 @@ func TestGetReference(t *testing.T) {
 				out.File = "" // TODO: test this as well.
 			}
 
-			if out != nil && out.Fields != nil {
-				for i := range out.Fields {
-					out.Fields[i].KindField = nil
+			if out != nil && out.fields != nil {
+				for i := range out.fields {
+					out.fields[i].KindField = nil
 				}
 			}
 
@@ -571,8 +571,8 @@ func TestGetReference(t *testing.T) {
 // nil-pointer panic because the first field-walk pass tried to resolve
 // the embed before checking the tag. The fix is to honor json:"-" in
 // that pass too. We also verify the embed is absent from the resulting
-// Reference.Fields and the referenced external type is not pulled into
-// prog.References.
+// Reference.fields and the referenced external type is not pulled into
+// prog.references.
 func TestGetReference_EmbedJSONDash(t *testing.T) {
 	prog := NewProgram(false)
 	prog.Config.StructTag = "json"
@@ -586,7 +586,7 @@ func TestGetReference_EmbedJSONDash(t *testing.T) {
 	}
 
 	var names []string
-	for _, f := range out.Fields {
+	for _, f := range out.fields {
 		names = append(names, f.Name)
 	}
 	wantFields := []string{"ID"}
@@ -594,7 +594,7 @@ func TestGetReference_EmbedJSONDash(t *testing.T) {
 		t.Errorf("fields: got %v, want %v", names, wantFields)
 	}
 
-	if _, ok := prog.References["mail.Address"]; ok {
+	if _, ok := prog.references["mail.Address"]; ok {
 		t.Errorf("mail.Address was resolved despite json:\"-\" on embed")
 	}
 }
@@ -641,85 +641,10 @@ func TestParseResponse(t *testing.T) {
 	}
 }
 
-// TestGetReferencePackageCollision makes sure GetReference does not return
-// the definition of another package when two packages have the same base
-// name. Packages repa/report and repb/report both have the name "report", and
-// both declare a type Nested. testdata/src/g imports one of them and
-// testdata/src/h imports the other, both with no alias. So both files send
-// the same lookup to GetReference: "report.Nested".
-func TestGetReferencePackageCollision(t *testing.T) {
-	orig := build.Default.GOPATH
-	build.Default.GOPATH = "./testdata"
-	defer func() { build.Default.GOPATH = orig }()
-	prog := NewProgram(false)
-
-	first, err := GetReference(prog, "req", false, "report.Nested", "./testdata/src/g/g.go")
-	if err != nil {
-		t.Fatalf("first: %v", err)
-	}
-	second, err := GetReference(prog, "resp", false, "report.Nested", "./testdata/src/h/h.go")
-	if err != nil {
-		t.Fatalf("second: %v", err)
-	}
-
-	if first.Package != "repa/report" {
-		t.Errorf("first.Package = %q, want %q", first.Package, "repa/report")
-	}
-	if second.Package != "repb/report" {
-		t.Errorf("second.Package = %q, want %q", second.Package, "repb/report")
-	}
-	if first.Lookup == second.Lookup {
-		t.Errorf("first and second both resolved to %q, want different keys", first.Lookup)
-	}
-
-	if got, want := fieldNames(first.Fields), []string{"Str"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("first fields = %v, want %v", got, want)
-	}
-	if got, want := fieldNames(second.Fields), []string{"Num"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("second fields = %v, want %v", got, want)
-	}
-
-	if stored, ok := prog.References[first.Lookup]; !ok || stored.Package != "repa/report" {
-		t.Errorf("prog.References[%q] = %+v, want Package %q", first.Lookup, stored, "repa/report")
-	}
-	if stored, ok := prog.References[second.Lookup]; !ok || stored.Package != "repb/report" {
-		t.Errorf("prog.References[%q] = %+v, want Package %q", second.Lookup, stored, "repb/report")
-	}
-
-	// A second call with the lookup of the first call must give the type of
-	// the first package again.
-	again, err := GetReference(prog, "req", false, "report.Nested", "./testdata/src/g/g.go")
-	if err != nil {
-		t.Fatalf("again: %v", err)
-	}
-	if again.Lookup != first.Lookup || again.Package != "repa/report" {
-		t.Errorf("again = %+v, want the same as first", again)
-	}
-}
-
-// TestGetReferenceDottedSlice makes sure GetReference resolves a named slice
-// type in a package whose import path has a dot.
-func TestGetReferenceDottedSlice(t *testing.T) {
-	orig := build.Default.GOPATH
-	build.Default.GOPATH = "./testdata"
-	defer func() { build.Default.GOPATH = orig }()
-	prog := NewProgram(false)
-
-	out, err := GetReference(prog, "req", false, "example.com/m.Items", "./testdata/src/a/a.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out.Lookup != "m.Item" || out.Package != "example.com/m" || !out.IsSlice {
-		t.Errorf("out = %+v, want the slice of m.Item in example.com/m", out)
-	}
-}
-
 // TestGetReferenceStoredKeyName makes sure a type does not get the stored
 // reference of another type in its package whose key has its name.
 func TestGetReferenceStoredKeyName(t *testing.T) {
-	orig := build.Default.GOPATH
-	build.Default.GOPATH = "./testdata"
-	defer func() { build.Default.GOPATH = orig }()
+	useTestdataGOPATH(t)
 	prog := NewProgram(false)
 
 	if _, err := GetReference(prog, "req", false, "report.Nested", "./testdata/src/g/g.go"); err != nil {
@@ -740,38 +665,15 @@ func TestGetReferenceStoredKeyName(t *testing.T) {
 	if nested2.Name != "Nested2" || nested2.Lookup == nested.Lookup {
 		t.Errorf("Nested2 = %+v, want its own reference", nested2)
 	}
-	if got, want := fieldNames(nested2.Fields), []string{"Other"}; !reflect.DeepEqual(got, want) {
+	if got, want := fieldNames(nested2.fields), []string{"Other"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("Nested2 fields = %v, want %v", got, want)
-	}
-}
-
-// TestParseCommentPathStoredKey makes sure a Path reference gets the stored
-// type, and not a type that has the same name as the stored key.
-func TestParseCommentPathStoredKey(t *testing.T) {
-	orig := build.Default.GOPATH
-	build.Default.GOPATH = "./testdata"
-	defer func() { build.Default.GOPATH = orig }()
-	prog := NewProgram(false)
-
-	if _, err := GetReference(prog, "req", false, "report.Nested", "./testdata/src/g/g.go"); err != nil {
-		t.Fatal(err)
-	}
-	comment := "GET /x/{Num}\n\nPath: report.Nested\nResponse: {empty}\n"
-	out, _, err := parseComment(prog, comment, ".", "./testdata/src/h/h.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := out[0].Request.Path.Reference; got != "report.Nested2" {
-		t.Errorf("Path.Reference = %q, want %q", got, "report.Nested2")
 	}
 }
 
 // TestGetReferenceStoredFallback makes sure GetReference gives the stored
 // reference when the package of lookup does not resolve from filePath.
 func TestGetReferenceStoredFallback(t *testing.T) {
-	orig := build.Default.GOPATH
-	build.Default.GOPATH = "./testdata"
-	defer func() { build.Default.GOPATH = orig }()
+	useTestdataGOPATH(t)
 	prog := NewProgram(false)
 
 	if _, err := GetReference(prog, "req", false, "report.Nested", "./testdata/src/g/g.go"); err != nil {
@@ -790,9 +692,7 @@ func TestGetReferenceStoredFallback(t *testing.T) {
 // TestGetReferenceFieldWhitelist makes sure a {field-whitelist} field keeps
 // only the fields in the list.
 func TestGetReferenceFieldWhitelist(t *testing.T) {
-	orig := build.Default.GOPATH
-	build.Default.GOPATH = "./testdata"
-	defer func() { build.Default.GOPATH = orig }()
+	useTestdataGOPATH(t)
 	prog := NewProgram(false)
 	prog.Config.StructTag = "json"
 

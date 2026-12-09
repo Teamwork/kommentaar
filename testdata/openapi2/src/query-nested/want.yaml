@@ -1,0 +1,36 @@
+swagger: "2.0"
+info:
+  title: x
+  version: x
+consumes:
+  - application/json
+produces:
+  - application/json
+paths:
+  /path:
+    get:
+      operationId: GET_path
+      produces:
+        - application/json
+      parameters:
+        - name: in
+          in: query
+          type: string
+      responses:
+        200:
+          description: 200 OK
+          schema:
+            $ref: '#/definitions/query-nested.resp'
+definitions:
+  query-nested.inner2:
+    title: inner
+    type: object
+    properties:
+      jsonA:
+        type: string
+  query-nested.resp:
+    title: resp
+    type: object
+    properties:
+      in:
+        $ref: '#/definitions/query-nested.inner2'

@@ -1,0 +1,36 @@
+openapi: 3.0.3
+info:
+  title: x
+  version: x
+paths:
+  /many:
+    get:
+      operationId: GET_many
+      responses:
+        "200":
+          description: 200 OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/resp-slice-and-plain.resp'
+  /one:
+    get:
+      operationId: GET_one
+      responses:
+        "200":
+          description: 200 OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/resp-slice-and-plain.resp'
+components:
+  schemas:
+    resp-slice-and-plain.resp:
+      title: resp
+      description: resp docs.
+      type: object
+      properties:
+        foo:
+          type: string

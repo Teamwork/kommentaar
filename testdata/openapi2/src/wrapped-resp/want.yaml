@@ -16,15 +16,15 @@ paths:
         200:
           description: 200 OK
           schema:
-            $ref: '#/definitions/wrapped-resp.bikeResp'
+            title: bikeResp
+            type: object
+            properties:
+              bike:
+                $ref: '#/definitions/wrapped-resp.bikeResp'
 definitions:
   wrapped-resp.bikeResp:
     title: bikeResp
     type: object
     properties:
-      bike:
-        title: bikeResp
-        type: object
-        properties:
-          Colour:
-            type: string
+      Colour:
+        type: string

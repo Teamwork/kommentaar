@@ -1,0 +1,25 @@
+openapi: 3.0.3
+info:
+  title: x
+  version: x
+paths:
+  /path:
+    get:
+      operationId: GET_path
+      responses:
+        "200":
+          description: 200 OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/map-named-value.resp'
+components:
+  schemas:
+    map-named-value.resp:
+      title: resp
+      type: object
+      properties:
+        states:
+          type: object
+          additionalProperties:
+            type: string

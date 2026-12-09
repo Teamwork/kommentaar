@@ -229,7 +229,7 @@ var mainTpl = template.Must(template.New("mainTpl").Funcs(funcMap).Parse(`
 	{{end}}
 
 	<h2>Models</h2>
-	{{range $k, $v := .References}}
+	{{range $k, $v := .Definitions}}
 		<h3 id="{{$k}}">
 			{{$k}}
 			<a class="permalink" href="#{{$k}}">§</a>
@@ -286,29 +286,31 @@ var mainTpl = template.Must(template.New("mainTpl").Funcs(funcMap).Parse(`
 
 // WriteHTML writes w as HTML.
 func WriteHTML(w io.Writer, prog *docparse.Program) error {
-	// Too hard to write template otherwise.
-	for i := range prog.Endpoints {
-		prog.Endpoints[i].Path = prog.Config.Basepath + prog.Config.Prefix + prog.Endpoints[i].Path
-
-		if len(prog.Endpoints[i].Tags) == 0 {
-			prog.Endpoints[i].Tags = []string{"default"}
+	// The template shows each Endpoint with its full path and at least one tag.
+	page := struct {
+		*docparse.Program
+		Endpoints []*docparse.Endpoint
+	}{Program: prog}
+	for _, e := range prog.Endpoints {
+		c := *e
+		c.Path = prog.Config.Basepath + prog.Config.Prefix + e.Path
+		if len(c.Tags) == 0 {
+			c.Tags = []string{"default"}
 		}
+		page.Endpoints = append(page.Endpoints, &c)
 	}
 
-	return mainTpl.Execute(w, prog)
+	return mainTpl.Execute(w, page)
 }
 
 // ServeHTML serves HTML documentation at addr.
 func ServeHTML(addr string) func(io.Writer, *docparse.Program) error {
 	return func(_ io.Writer, prog *docparse.Program) error {
 		http.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
-			// Rescan, but first clear some fields so we don't end up with
-			// duplicate data.
+			// Rescan without writing the output.
 			prog.Config.Output = func(io.Writer, *docparse.Program) error {
 				return nil
 			}
-			prog.Endpoints = nil
-			prog.References = make(map[string]docparse.Reference)
 
 			err := docparse.FindComments(os.Stdout, prog)
 			if err != nil {
@@ -321,13 +323,7 @@ func ServeHTML(addr string) func(io.Writer, *docparse.Program) error {
 				return
 			}
 
-			for _, e := range prog.Endpoints {
-				if len(e.Tags) == 0 {
-					e.Tags = []string{"untagged"}
-				}
-			}
-
-			err = mainTpl.Execute(w, prog)
+			err = WriteHTML(w, prog)
 			if err != nil {
 				_, wErr := fmt.Fprintf(w, "could not execute template: %v", err)
 				if wErr != nil {

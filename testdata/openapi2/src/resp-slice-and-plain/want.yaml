@@ -1,0 +1,39 @@
+swagger: "2.0"
+info:
+  title: x
+  version: x
+consumes:
+  - application/json
+produces:
+  - application/json
+paths:
+  /many:
+    get:
+      operationId: GET_many
+      produces:
+        - application/json
+      responses:
+        200:
+          description: 200 OK
+          schema:
+            type: array
+            items:
+              $ref: '#/definitions/resp-slice-and-plain.resp'
+  /one:
+    get:
+      operationId: GET_one
+      produces:
+        - application/json
+      responses:
+        200:
+          description: 200 OK
+          schema:
+            $ref: '#/definitions/resp-slice-and-plain.resp'
+definitions:
+  resp-slice-and-plain.resp:
+    title: resp
+    description: resp docs.
+    type: object
+    properties:
+      foo:
+        type: string

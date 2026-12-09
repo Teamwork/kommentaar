@@ -1,0 +1,43 @@
+swagger: "2.0"
+info:
+  title: x
+  version: x
+consumes:
+  - application/json
+produces:
+  - application/json
+paths:
+  /path:
+    get:
+      operationId: GET_path
+      produces:
+        - application/json
+      responses:
+        200:
+          description: 200 OK
+          schema:
+            $ref: '#/definitions/nullable.resp'
+definitions:
+  nullable.resp:
+    title: resp
+    type: object
+    properties:
+      last:
+        type: string
+      list:
+        description: List of names.
+        type: array
+        x-nullable: true
+        items:
+          type: string
+      middle:
+        description: Middle name.
+        type: string
+        x-nullable: true
+      nested:
+        type: object
+        properties:
+          nickname:
+            description: Nickname.
+            type: string
+            x-nullable: true

@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,14 +16,12 @@ import (
 	"github.com/imdario/mergo"
 	"github.com/teamwork/kommentaar/docparse"
 	"github.com/teamwork/kommentaar/internal/yamlout"
-	"github.com/teamwork/utils/v2/goutil"
 )
 
 const (
-	specVersion  = "3.0.3"
-	refPrefix    = "#/components/schemas/"
-	oldRefPrefix = "#/definitions/"
-	formCT       = "application/x-www-form-urlencoded"
+	specVersion = "3.0.3"
+	refPrefix   = "#/components/schemas/"
+	formCT      = "application/x-www-form-urlencoded"
 )
 
 type (
@@ -202,11 +199,11 @@ func write(outFormat string, w io.Writer, prog *docparse.Program) error {
 	}
 
 	seenTags := map[string]struct{}{}
-	referenced := map[string]struct{}{}
+	// The Definitions that the operations refer to, to emit them and the
+	// Definitions that they refer to in turn.
+	roots := map[string]struct{}{}
 	ref := func(s string) string {
-		s = strings.TrimPrefix(s, oldRefPrefix)
-		s = strings.TrimPrefix(s, refPrefix)
-		referenced[s] = struct{}{}
+		roots[s] = struct{}{}
 		return refPrefix + s
 	}
 
@@ -241,17 +238,16 @@ func write(outFormat string, w io.Writer, prog *docparse.Program) error {
 	}
 
 	schemas := map[string]docparse.Schema{}
-	for k, v := range prog.References {
+	for k, v := range prog.Reachable(roots) {
 		if v.Schema == nil {
 			return fmt.Errorf("schema is nil for %q", k)
 		}
-		prefixPropertyReferences(v.Schema.Properties, ref)
+		v.Schema.Walk(func(s *docparse.Schema) {
+			if s.Reference != "" {
+				s.Reference = refPrefix + s.Reference
+			}
+		})
 		schemas[k] = *v.Schema
-	}
-	for k := range schemas {
-		if _, ok := referenced[k]; !ok {
-			delete(schemas, k)
-		}
 	}
 	if len(schemas) > 0 {
 		out.Components = &Components{Schemas: schemas}
@@ -284,7 +280,7 @@ func buildOperation(prog *docparse.Program, e *docparse.Endpoint, path string,
 	}
 
 	if e.Request.Path != nil {
-		params, err := pathParams(prog, e.Request.Path, ref)
+		params, err := structParams(prog, e.Request.Path, "path", ref)
 		if err != nil {
 			return nil, err
 		}
@@ -329,65 +325,21 @@ func buildOperation(prog *docparse.Program, e *docparse.Endpoint, path string,
 	return op, nil
 }
 
-func pathParams(prog *docparse.Program, r *docparse.Ref, ref func(string) string) ([]Parameter, error) {
-	def, ok := prog.References[r.Reference]
-	if !ok || def.Schema == nil {
-		return nil, fmt.Errorf("no schema for path params %q", r.Reference)
-	}
-
-	names := make([]string, 0, len(def.Schema.Properties))
-	for name := range def.Schema.Properties {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-
-	params := make([]Parameter, 0, len(names))
-	for _, name := range names {
-		p := def.Schema.Properties[name]
-		description := p.Description
-		if p.OmitDoc {
-			description = ""
-		}
-		params = append(params, Parameter{
-			Name:        name,
-			In:          "path",
-			Description: description,
-			Required:    true,
-			Schema:      paramSchema(p, ref),
-		})
-	}
-	return params, nil
-}
-
 func structParams(prog *docparse.Program, r *docparse.Ref, in string,
 	ref func(string) string) ([]Parameter, error) {
 
-	def, ok := prog.References[r.Reference]
-	if !ok || def.Schema == nil {
-		return nil, fmt.Errorf("no schema for %s params %q", in, r.Reference)
+	ps, err := prog.Parameters(r)
+	if err != nil {
+		return nil, err
 	}
-
-	var params []Parameter
-	for _, f := range def.Fields {
-		name := goutil.TagName(f.KindField, in)
-		if name == "-" {
-			continue
-		}
-
-		schema := def.Schema.Properties[name]
-		if schema == nil {
-			return nil, fmt.Errorf("schema is nil for %s field %q in %q", in, name, r.Reference)
-		}
-		if schema.OmitDoc {
-			continue
-		}
-
+	params := make([]Parameter, 0, len(ps))
+	for _, p := range ps {
 		params = append(params, Parameter{
-			Name:        name,
+			Name:        p.Name,
 			In:          in,
-			Description: schema.Description,
-			Required:    slices.Contains(def.Schema.Required, name),
-			Schema:      paramSchema(schema, ref),
+			Description: p.Schema.Description,
+			Required:    p.Required,
+			Schema:      paramSchema(p.Schema, ref),
 		})
 	}
 	return params, nil
@@ -401,7 +353,7 @@ func requestBody(prog *docparse.Program, e *docparse.Endpoint, ref func(string) 
 		if ct == "" {
 			ct = prog.Config.DefaultRequestCt
 		}
-		content[ct] = MediaType{Schema: &docparse.Schema{Reference: ref(e.Request.Body.Reference)}}
+		content[ct] = MediaType{Schema: prog.BodySchema(e.Request.Body, ref)}
 	}
 
 	if e.Request.Form != nil {
@@ -424,31 +376,17 @@ func requestBody(prog *docparse.Program, e *docparse.Endpoint, ref func(string) 
 }
 
 func formSchema(prog *docparse.Program, r *docparse.Ref, ref func(string) string) (*docparse.Schema, error) {
-	def, ok := prog.References[r.Reference]
-	if !ok || def.Schema == nil {
-		return nil, fmt.Errorf("no schema for form params %q", r.Reference)
+	params, err := prog.Parameters(r)
+	if err != nil {
+		return nil, err
 	}
-
 	schema := &docparse.Schema{Type: "object", Properties: map[string]*docparse.Schema{}}
-	for _, f := range def.Fields {
-		name := goutil.TagName(f.KindField, "form")
-		if name == "-" {
-			continue
-		}
-
-		p := def.Schema.Properties[name]
-		if p == nil {
-			return nil, fmt.Errorf("schema is nil for form field %q in %q", name, r.Reference)
-		}
-		if p.OmitDoc {
-			continue
-		}
-
-		field := paramSchema(p, ref)
-		field.Description = p.Description
-		schema.Properties[name] = field
-		if slices.Contains(def.Schema.Required, name) {
-			schema.Required = append(schema.Required, name)
+	for _, p := range params {
+		field := paramSchema(p.Schema, ref)
+		field.Description = p.Schema.Description
+		schema.Properties[p.Name] = field
+		if p.Required {
+			schema.Required = append(schema.Required, p.Name)
 		}
 	}
 	sort.Strings(schema.Required)
@@ -470,13 +408,13 @@ func setResponses(prog *docparse.Program, e *docparse.Endpoint, op *Operation, r
 		if resp.Body != nil {
 			r.Description = resp.Body.Description
 			if resp.Body.Reference != "" {
-				schema = &docparse.Schema{Reference: ref(resp.Body.Reference)}
+				schema = prog.BodySchema(resp.Body, ref)
 			}
 		}
 
 		if schema == nil {
 			if dr, ok := prog.Config.DefaultResponse[code]; ok && dr.Body != nil {
-				schema = &docparse.Schema{Reference: ref(dr.Body.Reference)}
+				schema = prog.BodySchema(dr.Body, ref)
 				if dr.ContentType != "" {
 					resp.ContentType = dr.ContentType
 				}
@@ -591,39 +529,4 @@ func marshal(outFormat string, w io.Writer, out *OpenAPI) error {
 func makeID(method, path string) string {
 	return strings.Replace(fmt.Sprintf("%v_%v", method,
 		strings.ReplaceAll(path, "/", "_")), "__", "_", 1)
-}
-
-func prefixPropertyReferences(properties map[string]*docparse.Schema, getRef func(string) string) {
-	var rm []string
-	for k, s := range properties {
-		prefixSchemaReferences(s, getRef)
-
-		if s.OmitDoc {
-			rm = append(rm, k)
-		}
-	}
-
-	for _, r := range rm {
-		delete(properties, r)
-	}
-}
-
-func prefixSchemaReferences(s *docparse.Schema, getRef func(string) string) {
-	if s == nil {
-		return
-	}
-	if s.Reference != "" {
-		s.Reference = getRef(s.Reference)
-	}
-	prefixSchemaReferences(s.Items, getRef)
-	prefixSchemaReferences(s.AdditionalProperties, getRef)
-	for _, alt := range s.OneOf {
-		prefixSchemaReferences(alt, getRef)
-	}
-	for _, alt := range s.AnyOf {
-		prefixSchemaReferences(alt, getRef)
-	}
-	if s.Properties != nil {
-		prefixPropertyReferences(s.Properties, getRef)
-	}
 }

@@ -1,0 +1,29 @@
+openapi: 3.0.3
+info:
+  title: x
+  version: x
+paths:
+  /path:
+    get:
+      operationId: GET_path
+      parameters:
+        - name: qname
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 200 OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/query-and-body.filter'
+components:
+  schemas:
+    query-and-body.filter:
+      title: filter
+      description: filter docs.
+      type: object
+      properties:
+        name:
+          type: string

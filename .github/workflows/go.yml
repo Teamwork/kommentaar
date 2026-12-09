@@ -30,28 +30,30 @@ jobs:
         go-version-file: gopath/src/github.com/teamwork/kommentaar/go.mod
         cache-dependency-path: gopath/src/github.com/teamwork/kommentaar/go.sum
 
-    - name: Test & coverage
+    - name: Test
       env:
         GO111MODULE: "off"
         GOPATH: ${{ github.workspace }}/gopath
       run: |
         cd $GOPATH/src/github.com/teamwork/kommentaar
-        go test -coverpkg=./... -coverprofile=full_coverage -race ./...
+        go test -race ./...
 
-    - name: Upload coverage
-      env:
-        COVERALLS_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        GOPATH: ${{ github.workspace }}/gopath
-      run: |
-        export PATH="$GOPATH/bin:$PATH"
-        go install github.com/mattn/goveralls@latest
-        cd $GOPATH/src/github.com/teamwork/kommentaar
-        goveralls -coverprofile=full_coverage -service=github
+  test-modules:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v6
+
+    - uses: actions/setup-go@v6
+      with:
+        go-version-file: go.mod
+
+    - name: Test in module mode
+      run: go test -race ./...
 
   build:
     name: Build and push image
     runs-on: ubuntu-latest
-    needs: [lint, test]
+    needs: [lint, test, test-modules]
     if: startsWith(github.event.ref, 'refs/tags/v')
     env:
       REGISTRY: ghcr.io

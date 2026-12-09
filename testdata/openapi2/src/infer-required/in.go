@@ -20,9 +20,23 @@ type Currency struct {
 	LegacyRequired *string `json:"legacyRequired"`
 }
 
+// Page is a generic struct: inference applies to its fields too.
+type Page[T any] struct {
+	Items []T     `json:"items"`
+	Next  *string `json:"next"`
+}
+
 // CurrencyResponse wraps a currency.
 type CurrencyResponse struct {
 	Currency Currency `json:"currency"`
+	// Rates is an anonymous struct: inference applies to its fields too.
+	Rates struct {
+		Base  string  `json:"base"`
+		Spot  *string `json:"spot"`
+		Ratio string  `json:"ratio,omitempty"`
+		Skip  string  `json:"-"`
+	} `json:"rates"`
+	Page Page[Currency] `json:"page"`
 }
 
 // CurrencyQuery is a query-parameter struct; required inference must not

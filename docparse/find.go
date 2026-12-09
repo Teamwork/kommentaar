@@ -3,11 +3,9 @@ package docparse
 import (
 	"fmt"
 	"go/ast"
-	"go/build"
 	"go/parser"
 	"go/token"
 	"io"
-	"os"
 	"path"
 	"path/filepath"
 	"reflect"
@@ -34,6 +32,8 @@ type parsedFile struct {
 
 // FindComments finds all comments in the given paths or packages.
 func FindComments(w io.Writer, prog *Program) error {
+	prog.reset()
+
 	pkgs, err := goutil.Expand(prog.Config.Packages, packages.NeedName|packages.NeedFiles)
 	if err != nil {
 		return err
@@ -82,11 +82,16 @@ func FindComments(w io.Writer, prog *Program) error {
 	// Only cache files without errors; ParseFile can return a partial AST with an error.
 	for i := range parsed {
 		if parsed[i].astFile != nil && parsed[i].err == nil {
-			astFileCache.Store(parsed[i].fullPath, parsed[i].astFile)
+			prog.types.files.Store(parsed[i].fullPath, parsed[i].astFile)
 		}
 	}
 
-	preloadPackages(parsed)
+	for _, pkg := range pkgs {
+		if !strings.HasSuffix(pkg.Name, "_test") && len(pkg.GoFiles) > 0 {
+			prog.types.storeLoaded(pkg)
+		}
+	}
+	prog.types.preload(parsed)
 
 	allErr := []error{}
 	for _, pf := range parsed {
@@ -145,307 +150,6 @@ func FindComments(w io.Writer, prog *Program) error {
 	return prog.Config.Output(w, prog)
 }
 
-// preloadPackages resolves all imported packages in one packages.Load call and
-// pre-populates resolvedPkgCache and declsCache before endpoint processing.
-func preloadPackages(parsed []parsedFile) {
-	seen := make(map[string]bool)
-	var importPaths []string
-	for _, pf := range parsed {
-		if pf.astFile == nil {
-			continue
-		}
-		for _, imp := range pf.astFile.Imports {
-			p := strings.Trim(imp.Path.Value, `"`)
-			if !seen[p] && p != "C" {
-				seen[p] = true
-				importPaths = append(importPaths, p)
-			}
-		}
-	}
-	if len(importPaths) == 0 {
-		return
-	}
-
-	pkgs, err := packages.Load(
-		&packages.Config{Mode: packages.NeedName | packages.NeedFiles},
-		importPaths...,
-	)
-	if err != nil {
-		return
-	}
-
-	for _, pkg := range pkgs {
-		if pkg.PkgPath == "" || len(pkg.GoFiles) == 0 {
-			continue
-		}
-		dir := filepath.Dir(pkg.GoFiles[0])
-		var baseNames []string
-		for _, f := range pkg.GoFiles {
-			baseNames = append(baseNames, filepath.Base(f))
-		}
-		bp := &build.Package{
-			Dir:        dir,
-			GoFiles:    baseNames,
-			Name:       pkg.Name,
-			ImportPath: pkg.PkgPath,
-		}
-		resolvedPkgCache.Store(pkg.PkgPath, pkgResult{pkg: bp})
-		getDecls(bp, pkg.PkgPath) //nolint:errcheck
-	}
-}
-
-type declCache struct {
-	ts   *ast.TypeSpec
-	vs   *ast.ValueSpec
-	file string
-}
-
-var declsCache = make(map[string][]declCache)
-
-var astFileCache sync.Map // key: string, value: *ast.File
-
-// findType attempts to find a type.
-//
-// currentFile is the current file being parsed.
-//
-// pkgPath is the package path of the type you want to find. It can either be a
-// fully qualified path (i.e. "github.com/user/pkg") or a package from the
-// currentPkg imports (i.e. "models" will resolve to "github.com/desk/models" if
-// that is imported in currentPkg).
-func findType(currentFile, pkgPath, name string) (
-	ts *ast.TypeSpec,
-	filePath string,
-	importPath string,
-	err error,
-) {
-	dbg("findType: file: %#v, pkgPath: %#v, name: %#v", currentFile, pkgPath, name)
-	resolvedPath, pkg, err := resolvePackage(currentFile, pkgPath)
-	if err != nil {
-		return nil, "", "", fmt.Errorf("could not resolve package: %v", err)
-	}
-
-	decls, err := getDecls(pkg, resolvedPath)
-	if err != nil {
-		return nil, "", "", err
-	}
-
-	for _, ts := range decls {
-		if ts.ts == nil {
-			continue
-		}
-		if ts.ts.Name.Name == name {
-			impPath := pkg.ImportPath
-			if impPath == "." {
-				// build.ImportDir doesn't know the module import path. Derive it
-				// from go.mod so same-package cross-references resolve correctly.
-				if modPath, err := moduleImportPath(pkg.Dir); err == nil {
-					impPath = modPath
-				} else {
-					impPath = pkg.Name
-				}
-			}
-			return ts.ts, ts.file, impPath, nil
-		}
-	}
-
-	return nil, "", "", fmt.Errorf("could not find type %#v in package %#v",
-		name, resolvedPath)
-}
-
-// moduleImportPath returns the Go import path for dir by walking up to find
-// go.mod and computing the path relative to the module root.
-func moduleImportPath(dir string) (string, error) {
-	// Walk up looking for go.mod.
-	d := dir
-	for {
-		gomod := filepath.Join(d, "go.mod")
-		if data, err := os.ReadFile(gomod); err == nil {
-			// Extract module path from "module <path>" line.
-			for _, line := range strings.SplitN(string(data), "\n", 20) {
-				line = strings.TrimSpace(line)
-				if strings.HasPrefix(line, "module ") {
-					modName := strings.TrimSpace(strings.TrimPrefix(line, "module "))
-					rel, err := filepath.Rel(d, dir)
-					if err != nil || rel == "." {
-						return modName, nil
-					}
-					return modName + "/" + filepath.ToSlash(rel), nil
-				}
-			}
-		}
-		parent := filepath.Dir(d)
-		if parent == d {
-			break
-		}
-		d = parent
-	}
-	return "", fmt.Errorf("go.mod not found")
-}
-
-func findValue(currentFile, pkgPath, name string) (
-	vs *ast.ValueSpec,
-	filePath string,
-	importPath string,
-	err error,
-) {
-	dbg("findValue: file: %#v, pkgPath: %#v, name: %#v", currentFile, pkgPath, name)
-	resolvedPath, pkg, err := resolvePackage(currentFile, pkgPath)
-	if err != nil {
-		return nil, "", "", fmt.Errorf("could not resolve package: %v", err)
-	}
-
-	decls, err := getDecls(pkg, resolvedPath)
-	if err != nil {
-		return nil, "", "", err
-	}
-
-	for _, decl := range decls {
-		if decl.vs == nil {
-			continue
-		}
-		for _, ident := range decl.vs.Names {
-			if ident.Name == name {
-				impPath := pkg.ImportPath
-				if impPath == "." {
-					impPath = pkg.Name
-				}
-				return decl.vs, decl.file, impPath, nil
-			}
-		}
-	}
-
-	return nil, "", "", fmt.Errorf("could not find value %#v in package %#v",
-		name, resolvedPath)
-}
-
-type pkgResult struct {
-	pkg *build.Package
-	err error
-}
-
-var resolvedPkgCache sync.Map // key: string, value: pkgResult
-
-// resolvePackageWithFallback resolves a package with vendor-aware lookup,
-// falling back to build.IgnoreVendor, and caches both success and failure.
-func resolvePackageWithFallback(pkgPath string) (*build.Package, error) {
-	if v, ok := resolvedPkgCache.Load(pkgPath); ok {
-		r := v.(pkgResult)
-		return r.pkg, r.err
-	}
-	pkg, err := goutil.ResolvePackage(pkgPath, 0)
-	if err != nil {
-		if pkg2, err2 := goutil.ResolvePackage(pkgPath, build.IgnoreVendor); err2 == nil {
-			resolvedPkgCache.Store(pkgPath, pkgResult{pkg: pkg2})
-			return pkg2, nil
-		} else {
-			resolvedPkgCache.Store(pkgPath, pkgResult{err: err2})
-			return nil, err2
-		}
-	}
-	resolvedPkgCache.Store(pkgPath, pkgResult{pkg: pkg})
-	return pkg, nil
-}
-
-func resolvePackage(currentFile, pkgPath string) (
-	resolvedPath string, pkg *build.Package, err error,
-) {
-	resolvedPath = pkgPath
-	pkg, err = resolvePackageWithFallback(pkgPath)
-	if err != nil && currentFile != "" {
-		resolved, resolveErr := goutil.ResolveImport(currentFile, pkgPath)
-		if resolveErr != nil {
-			return "", nil, resolveErr
-		}
-		if resolved != "" {
-			resolvedPath = resolved
-			pkg, err = resolvePackageWithFallback(resolvedPath)
-		}
-	}
-	if err != nil {
-		return "", nil, err
-	}
-	return resolvedPath, pkg, nil
-}
-
-func getDecls(pkg *build.Package, pkgPath string) ([]declCache, error) {
-	// Try to load from cache.
-	decls, ok := declsCache[pkgPath]
-	if ok {
-		return decls, nil
-	}
-
-	dbg("getDecls: parsing dir %#v: %#v", pkg.Dir, pkg.GoFiles)
-
-	type fileResult struct {
-		path    string
-		astFile *ast.File
-		err     error
-	}
-	results := make([]fileResult, len(pkg.GoFiles))
-	var wg sync.WaitGroup
-	for i, name := range pkg.GoFiles {
-		fullPath := filepath.Join(pkg.Dir, name)
-		if v, ok := astFileCache.Load(fullPath); ok {
-			results[i] = fileResult{path: fullPath, astFile: v.(*ast.File)}
-			continue
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			fset := token.NewFileSet()
-			f, parseErr := parser.ParseFile(fset, fullPath, nil, parser.ParseComments)
-			if f != nil && parseErr == nil {
-				astFileCache.Store(fullPath, f)
-			}
-			results[i] = fileResult{path: fullPath, astFile: f, err: parseErr}
-		}()
-	}
-	wg.Wait()
-
-	for _, r := range results {
-		if r.err != nil {
-			return nil, fmt.Errorf("parse error: %v", r.err)
-		}
-		if r.astFile == nil {
-			continue
-		}
-		for _, d := range r.astFile.Decls {
-			// Only need to cache *ast.GenDecl with what we're interested in.
-			if gd, ok := d.(*ast.GenDecl); ok {
-				for _, s := range gd.Specs {
-					if ts, ok := s.(*ast.TypeSpec); ok {
-						// For:
-						//     // Comment!
-						//     type Foo struct{}
-						//
-						// The "Comment!" is stored on the GenDecl.Doc, but for:
-						//     type (
-						//         // Comment!
-						//         Foo struct{}
-						//     )
-						//
-						// it's on the TypeSpec.Doc. Makes no sense to me either,
-						// but this makes it more consistent and easier to access
-						// since we only care about the TypeSpec.
-						if ts.Doc == nil && gd.Doc != nil {
-							ts.Doc = gd.Doc
-						}
-						decls = append(decls, declCache{ts: ts, file: r.path})
-					}
-
-					// Constants or variables, used for printing.
-					if vs, ok := s.(*ast.ValueSpec); ok {
-						decls = append(decls, declCache{vs: vs, file: r.path})
-					}
-				}
-			}
-		}
-	}
-
-	declsCache[pkgPath] = decls
-	return decls, nil
-}
-
 // ErrNotStruct is used when GetReference resolves to something that is not a
 // struct.
 type ErrNotStruct struct {
@@ -462,25 +166,40 @@ func (err ErrNotStruct) Error() string {
 // "example.com/bar.SomeStruct"), or something from an imported package (e.g.
 // "models.SomeStruct").
 //
-// References are stored in prog.References. This also finds and stores all
+// References are stored in prog.references. This also finds and stores all
 // nested references, so for:
 //
 //	type Foo struct {
 //	  Field Bar
 //	}
 //
-// A GetReference("Foo", "") call will add two entries to prog.References: Foo
+// A GetReference("Foo", "") call will add two entries to prog.references: Foo
 // and Bar (but only Foo is returned).
 func GetReference(prog *Program, context string, isEmbed bool, lookup, filePath string) (*Reference, error) {
-	wrapper := ""
-	isSlice := false
+	ref, _, err := getReference(prog, context, false, isEmbed, lookup, filePath)
+	return ref, err
+}
+
+// bodyShape is how a Directive uses a Reference: as is, as a slice, or
+// wrapped in an object.
+type bodyShape struct {
+	isSlice bool
+	wrapper string
+}
+
+// getReference is GetReference for a Reference that a Directive names when
+// top is true.
+func getReference(prog *Program, context string, top, isEmbed bool, lookup, filePath string,
+) (*Reference, bodyShape, error) {
+	top = top && isParam(context)
+	var shape bodyShape
 	if strings.HasPrefix(lookup, "[") && strings.HasSuffix(lookup, "]") && strings.Contains(lookup, ":") {
-		wrapper = strings.TrimPrefix(strings.Split(lookup, ":")[0], "[")
+		shape.wrapper = strings.TrimPrefix(strings.Split(lookup, ":")[0], "[")
 		lookup = strings.TrimSuffix(strings.Split(lookup, ":")[1], "]")
 	}
 
 	if strings.HasPrefix(lookup, "[") && string(lookup[1]) == "]" {
-		isSlice = true
+		shape.isSlice = true
 		lookup = lookup[2:]
 	}
 
@@ -490,21 +209,21 @@ func GetReference(prog *Program, context string, isEmbed bool, lookup, filePath 
 
 	// Find type. When pkg does not resolve from filePath, use the stored
 	// reference with the key lookup, if there is one.
-	ts, foundPath, resolvedPkg, err := findType(filePath, pkg, name)
+	ts, foundPath, resolvedPkg, err := prog.types.findType(filePath, pkg, name)
 	if err != nil {
-		if ref, ok := prog.References[lookup]; ok {
-			return &ref, nil
+		if ref, ok := prog.references[keyPrefix(context, top)+lookup]; ok {
+			return &ref, shape, nil
 		}
-		return nil, err
+		return nil, shape, err
 	}
 	pkg = resolvedPkg
 
 	// Use the stored reference if there is one. The key comes from the
 	// import path and not from lookup. Two files can give one package
 	// different names, and two packages can have the same base name.
-	if key, stored := referenceLookup(prog, pkg, name); stored {
-		ref := prog.References[key]
-		return &ref, nil
+	if key, stored := referenceLookup(prog, context, top, pkg, name); stored {
+		ref := prog.references[key]
+		return &ref, shape, nil
 	}
 
 	var st *ast.StructType
@@ -516,14 +235,14 @@ func GetReference(prog *Program, context string, isEmbed bool, lookup, filePath 
 		st = &ast.StructType{Fields: &ast.FieldList{}}
 	case *ast.ArrayType:
 		arLookup := fmt.Sprintf("[]%v.%v", pkg, exprToString(typ.Elt))
-		if wrapper != "" {
-			arLookup = fmt.Sprintf("[%v:%v]", wrapper, arLookup)
+		if shape.wrapper != "" {
+			arLookup = fmt.Sprintf("[%v:%v]", shape.wrapper, arLookup)
 		}
-		return GetReference(prog, context, isEmbed, arLookup, filePath)
+		return getReference(prog, context, top, isEmbed, arLookup, filePath)
 	case *ast.MapType:
 		st = &ast.StructType{Fields: &ast.FieldList{}}
 	default:
-		return nil, ErrNotStruct{ts, fmt.Sprintf(
+		return nil, shape, ErrNotStruct{ts, fmt.Sprintf(
 			"%v is not a struct or interface but a %T", name, ts.Type)}
 	}
 
@@ -533,13 +252,10 @@ func GetReference(prog *Program, context string, isEmbed bool, lookup, filePath 
 		File:    foundPath,
 		Context: context,
 		IsEmbed: isEmbed,
-		IsSlice: isSlice,
+		top:     top,
 	}
 	if ts.Doc != nil {
 		ref.Info = strings.TrimSpace(ts.Doc.Text())
-	}
-	if wrapper != "" {
-		ref.Wrapper = wrapper
 	}
 
 	var tagName string
@@ -549,7 +265,7 @@ func GetReference(prog *Program, context string, isEmbed bool, lookup, filePath 
 	case ctxReq, ctxResp:
 		tagName = prog.Config.StructTag
 	default:
-		return nil, fmt.Errorf("invalid context: %q", context)
+		return nil, shape, fmt.Errorf("invalid context: %q", context)
 	}
 
 	// Parse all the fields.
@@ -586,7 +302,7 @@ func GetReference(prog *Program, context string, isEmbed bool, lookup, filePath 
 			}
 
 			if err != nil {
-				return nil, fmt.Errorf("could not lookup %s in %s: %s",
+				return nil, shape, fmt.Errorf("could not lookup %s in %s: %s",
 					err, f.Type, lookup)
 			}
 		}
@@ -597,30 +313,30 @@ func GetReference(prog *Program, context string, isEmbed bool, lookup, filePath 
 				if f.Tag != nil {
 					tag := reflect.StructTag(strings.Trim(f.Tag.Value, "`")).Get(tagName)
 					if tag != "" {
-						return nil, fmt.Errorf("not exported but has %q tag: %s.%s field %v",
+						return nil, shape, fmt.Errorf("not exported but has %q tag: %s.%s field %v",
 							tagName, pkg, name, f.Names)
 					}
 				}
 
 				continue
 			}
-			p := Param{
+			p := structField{
 				Name:      fName.Name,
 				KindField: f,
 			}
-			ref.Fields = append(ref.Fields, p)
+			ref.fields = append(ref.fields, p)
 		}
 	}
 
-	ref.Lookup, _ = referenceLookup(prog, pkg, name)
-	prog.References[ref.Lookup] = ref
+	ref.Lookup, _ = referenceLookup(prog, context, top, pkg, name)
+	prog.references[ref.Lookup] = ref
 	var (
 		nested       []nestedEmbed
 		nestedTagged []*ast.Field
 	)
 
 	// Scan all fields of f if it refers to a struct. Do this after storing the
-	// reference in prog.References to prevent cyclic lookup issues.
+	// reference in prog.references to prevent cyclic lookup issues.
 	for _, f := range st.Fields.List {
 		if f.Comment != nil && ref.Context != ctxPath {
 			if hasTag(f.Comment.Text(), paramOmitDoc) {
@@ -651,7 +367,7 @@ func GetReference(prog *Program, context string, isEmbed bool, lookup, filePath 
 
 		nestLookup, err := findNested(prog, context, isEmbed, f, foundPath, pkg)
 		if err != nil {
-			return nil, fmt.Errorf("\n  findNested: %v", err)
+			return nil, shape, fmt.Errorf("\n  findNested: %v", err)
 		}
 		if isEmbed {
 			if f.Tag == nil {
@@ -669,7 +385,7 @@ func GetReference(prog *Program, context string, isEmbed bool, lookup, filePath 
 		n.Names = []*ast.Ident{{
 			Name: ename,
 		}}
-		ref.Fields = append(ref.Fields, Param{
+		ref.fields = append(ref.fields, structField{
 			Name:      ename,
 			KindField: n,
 		})
@@ -678,53 +394,58 @@ func GetReference(prog *Program, context string, isEmbed bool, lookup, filePath 
 	// Convert to JSON Schema.
 	schema, err := structToSchema(prog, name, tagName, ref)
 	if err != nil {
-		return nil, fmt.Errorf("%v can not be converted to JSON schema: %v", name, err)
+		return nil, shape, fmt.Errorf("%v can not be converted to JSON schema: %v", name, err)
 	}
 	ref.Schema = schema
 
 	if err := applyFieldWhitelists(prog, name, tagName, &ref); err != nil {
-		return nil, err
+		return nil, shape, err
 	}
 
 	mergeEmbeds(prog, &ref, st.Fields.List, nested, tagName)
 
-	if ref.IsSlice {
-		sliceSchema := &Schema{
-			Type:  "array",
-			Items: ref.Schema,
-		}
-		ref.Schema = sliceSchema
-	}
+	prog.references[ref.Lookup] = ref
 
-	if ref.Wrapper != "" {
-		wrappedSchema := &Schema{
-			Title:      ref.Name,
-			Type:       "object",
-			Properties: map[string]*Schema{},
-		}
-
-		wrappedSchema.Properties[ref.Wrapper] = ref.Schema
-		ref.Schema = wrappedSchema
-	}
-
-	prog.References[ref.Lookup] = ref
-
-	return &ref, nil
+	return &ref, shape, nil
 }
 
-// referenceLookup gives the prog.References key for the type name in the
-// package at importPath, and reports whether that key holds it already. Two
-// packages that share a base name get "report.Nested" and
-// "report.Nested2".
-func referenceLookup(prog *Program, importPath, name string) (lookup string, stored bool) {
-	base := path.Base(importPath) + "." + name
+func isParam(context string) bool {
+	return context == ctxPath || context == ctxQuery || context == ctxForm
+}
+
+// location gives the Location of context. A request body and a response body
+// share one.
+func location(context string) string {
+	if isParam(context) {
+		return context
+	}
+	return "body"
+}
+
+// keyPrefix gives the prefix of the prog.references key of a Reference. Only
+// the struct that a path, query or form Directive names has one: it is never a
+// Definition. The key of any other Reference is its Definition name.
+func keyPrefix(context string, top bool) string {
+	if top {
+		return context + ":"
+	}
+	return ""
+}
+
+// referenceLookup gives the prog.references key for the type name in the
+// package at importPath, used in the Location of context, and reports whether
+// that key holds it already. Two References with the same base name, from two
+// packages or two Locations, get "report.Nested" and "report.Nested2".
+func referenceLookup(prog *Program, context string, top bool, importPath, name string) (lookup string, stored bool) {
+	base := keyPrefix(context, top) + path.Base(importPath) + "." + name
 	lookup = base
 	for i := 2; ; i++ {
-		ref, ok := prog.References[lookup]
+		ref, ok := prog.references[lookup]
 		if !ok {
 			return lookup, false
 		}
-		if ref.Package == importPath && ref.Name == name {
+		if ref.Package == importPath && ref.Name == name &&
+			location(ref.Context) == location(context) && ref.top == top {
 			return lookup, true
 		}
 		lookup = fmt.Sprintf("%s%d", base, i)
@@ -743,21 +464,21 @@ func applyFieldWhitelists(prog *Program, name, tagName string, ref *Reference) e
 		if lookupStruct != "" {
 			lookupStruct += "."
 		}
-		for i, f := range ref.Fields {
+		for i, f := range ref.fields {
 			if lookupStruct+f.Name != p.Reference {
 				continue
 			}
-			reference, ok := prog.References[p.Reference]
+			reference, ok := prog.references[p.Reference]
 			if !ok {
 				return fmt.Errorf("could not get referenced struct %s", p.Reference)
 			}
 			fields := []*ast.Field{}
-			for _, field := range reference.Fields {
+			for _, field := range reference.fields {
 				if sliceutil.Contains(p.FieldWhitelist, strings.ToLower(field.Name)) {
 					fields = append(fields, field.KindField)
 				}
 			}
-			ref.Fields[i] = Param{
+			ref.fields[i] = structField{
 				Name: f.Name,
 				KindField: &ast.Field{
 					Doc: &ast.CommentGroup{
@@ -798,8 +519,8 @@ func mergeEmbeds(prog *Program, ref *Reference, fields []*ast.Field, nested []ne
 	prog.jsonKeys[ref.Lookup] = keys
 
 	for _, n := range nested {
-		embedded := prog.References[n.lookup]
-		ref.Fields = append(ref.Fields, embedded.Fields...)
+		embedded := prog.references[n.lookup]
+		ref.fields = append(ref.fields, embedded.fields...)
 
 		if embedded.Schema == nil {
 			continue
@@ -809,7 +530,7 @@ func mergeEmbeds(prog *Program, ref *Reference, fields []*ast.Field, nested []ne
 		// so only an explicit {required} applies there.
 		var explicit []string
 		if n.isPtr {
-			explicit = explicitRequired(embedded.Fields, tagName)
+			explicit = explicitRequired(embedded.fields, tagName)
 		}
 		for _, name := range embedded.Schema.Required {
 			if n.isPtr && !sliceutil.Contains(explicit, name) {
@@ -905,7 +626,7 @@ func jsonName(f *ast.Field, goName, tagName string) (string, bool) {
 	return goName, false
 }
 
-func explicitRequired(fields []Param, tagName string) []string {
+func explicitRequired(fields []structField, tagName string) []string {
 	var keys []string
 	for _, p := range fields {
 		if !isTagRequired(p.KindField) {
@@ -918,89 +639,12 @@ func explicitRequired(fields []Param, tagName string) []string {
 }
 
 func findNested(prog *Program, context string, isEmbed bool, f *ast.Field, filePath, pkg string) (string, error) {
-	var name *ast.Ident
-
-	sw := f.Type
-start:
-	switch typ := sw.(type) {
-
-	// Pointer type; we don't really care about this for now, so just read over
-	// it.
-	case *ast.StarExpr:
-		sw = typ.X
-		goto start
-
-	// Simple identifiers such as "string", "int", "MyType", etc.
-	case *ast.Ident:
-		if !goutil.PredeclaredType(typ.Name) {
-			name = typ
-		}
-
-	// An expression followed by a selector, e.g. "pkg.foo"
-	case *ast.SelectorExpr:
-		pkgSel, ok := typ.X.(*ast.Ident)
-		if !ok {
-			return "", fmt.Errorf("typ.X is not ast.Ident: %#v", typ.X)
-		}
-		name = typ.Sel
-		pkg = pkgSel.Name
-
-	// Array and slices.
-	case *ast.ArrayType:
-		asw := typ.Elt
-
-	arrayStart:
-		switch elementType := asw.(type) {
-
-		// Ignore *
-		case *ast.StarExpr:
-			asw = elementType.X
-			goto arrayStart
-
-		// Simple identifier
-		case *ast.Ident:
-			if !goutil.PredeclaredType(elementType.Name) {
-				name = elementType
-			}
-
-		// "pkg.foo"
-		case *ast.SelectorExpr:
-			pkgSel, ok := elementType.X.(*ast.Ident)
-			if !ok {
-				return "", fmt.Errorf("elementType.X is not ast.Ident: %#v",
-					elementType.X)
-			}
-			name = elementType.Sel
-			pkg = pkgSel.Name
-		}
-
-	case *ast.MapType:
-		msw := typ.Value
-
-	mapStart: // I feel dirty doing this...  :/
-		switch elementType := msw.(type) {
-
-		// Ignore *
-		case *ast.StarExpr:
-			msw = elementType.X
-			goto mapStart
-
-		// Simple identifier
-		case *ast.Ident:
-			if !goutil.PredeclaredType(elementType.Name) {
-				name = elementType
-			}
-
-		// "pkg.foo"
-		case *ast.SelectorExpr:
-			pkgSel, ok := elementType.X.(*ast.Ident)
-			if !ok {
-				return "", fmt.Errorf("elementType.X is not ast.Ident: %#v",
-					elementType.X)
-			}
-			name = elementType.Sel
-			pkg = pkgSel.Name
-		}
+	name, sel, err := namedType(f.Type)
+	if err != nil {
+		return "", err
+	}
+	if sel != "" {
+		pkg = sel
 	}
 
 	if name == nil {
@@ -1019,11 +663,11 @@ start:
 
 	// Make the key from the import path of the package that declares the
 	// type.
-	_, _, importPath, err := findType(filePath, pkg, name.Name)
+	_, _, importPath, err := prog.types.findType(filePath, pkg, name.Name)
 	if err != nil {
 		return "", fmt.Errorf("%v.%v: %v", pkg, name, err)
 	}
-	key, stored := referenceLookup(prog, importPath, name.Name)
+	key, stored := referenceLookup(prog, context, false, importPath, name.Name)
 	if !stored {
 		if err := resolveType(prog, context, isEmbed, name, filePath, pkg); err != nil {
 			return "", fmt.Errorf("%v.%v: %v", pkg, name, err)
@@ -1037,7 +681,7 @@ func resolveType(prog *Program, context string, isEmbed bool, typ *ast.Ident, fi
 	var ts *ast.TypeSpec
 	if typ.Obj == nil {
 		var err error
-		ts, _, _, err = findType(filePath, pkg, typ.Name)
+		ts, _, _, err = prog.types.findType(filePath, pkg, typ.Name)
 		if err != nil {
 			return err
 		}
@@ -1057,7 +701,7 @@ func resolveType(prog *Program, context string, isEmbed bool, typ *ast.Ident, fi
 		return nil
 	}
 
-	// This sets prog.References
+	// This sets prog.references
 	lookup := pkg + "." + typ.Name
 	_, err := GetReference(prog, context, isEmbed, lookup, filePath)
 	return err
@@ -1076,4 +720,35 @@ func ParseLookup(lookup string, filePath string) (name, pkg string) {
 
 	// Current package: Foo
 	return lookup, path.Dir(filePath)
+}
+
+// namedType gives the named type in x, through pointers, a slice element or
+// the value of a map, with its package name when x selects one. It gives nil
+// for a predeclared type or any other type.
+func namedType(x ast.Expr) (name *ast.Ident, pkg string, err error) {
+	x = dropTypePointers(x)
+	switch typ := x.(type) {
+	case *ast.ArrayType:
+		return identOrSelector(dropTypePointers(typ.Elt))
+	case *ast.MapType:
+		return identOrSelector(dropTypePointers(typ.Value))
+	}
+	return identOrSelector(x)
+}
+
+func identOrSelector(x ast.Expr) (name *ast.Ident, pkg string, err error) {
+	switch typ := x.(type) {
+	case *ast.Ident:
+		if goutil.PredeclaredType(typ.Name) {
+			return nil, "", nil
+		}
+		return typ, "", nil
+	case *ast.SelectorExpr:
+		pkgSel, ok := typ.X.(*ast.Ident)
+		if !ok {
+			return nil, "", fmt.Errorf("typ.X is not ast.Ident: %#v", typ.X)
+		}
+		return typ.Sel, pkgSel.Name, nil
+	}
+	return nil, "", nil
 }
