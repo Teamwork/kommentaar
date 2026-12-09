@@ -30,26 +30,13 @@ jobs:
         go-version-file: gopath/src/github.com/teamwork/kommentaar/go.mod
         cache-dependency-path: gopath/src/github.com/teamwork/kommentaar/go.sum
 
-    - name: Test & coverage
+    - name: Test
       env:
         GO111MODULE: "off"
         GOPATH: ${{ github.workspace }}/gopath
       run: |
         cd $GOPATH/src/github.com/teamwork/kommentaar
-        go test -coverpkg=./... -coverprofile=full_coverage -race ./...
-
-    - name: Upload coverage
-      # Off until Coveralls accepts uploads again: it answers 422, "Couldn't
-      # find a repository matching this job".
-      if: false
-      env:
-        COVERALLS_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        GOPATH: ${{ github.workspace }}/gopath
-      run: |
-        export PATH="$GOPATH/bin:$PATH"
-        go install github.com/mattn/goveralls@latest
-        cd $GOPATH/src/github.com/teamwork/kommentaar
-        goveralls -coverprofile=full_coverage -service=github
+        go test -race ./...
 
   test-modules:
     runs-on: ubuntu-latest
