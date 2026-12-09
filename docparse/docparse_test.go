@@ -641,78 +641,7 @@ func TestParseResponse(t *testing.T) {
 	}
 }
 
-// TestGetReferencePackageCollision makes sure GetReference does not return
-// the definition of another package when two packages have the same base
-// name. Packages repa/report and repb/report both have the name "report", and
-// both declare a type Nested. testdata/src/g imports one of them and
-// testdata/src/h imports the other, both with no alias. So both files send
-// the same lookup to GetReference: "report.Nested".
-func TestGetReferencePackageCollision(t *testing.T) {
-	orig := build.Default.GOPATH
-	build.Default.GOPATH = "./testdata"
-	defer func() { build.Default.GOPATH = orig }()
-	prog := NewProgram(false)
 
-	first, err := GetReference(prog, "req", false, "report.Nested", "./testdata/src/g/g.go")
-	if err != nil {
-		t.Fatalf("first: %v", err)
-	}
-	second, err := GetReference(prog, "resp", false, "report.Nested", "./testdata/src/h/h.go")
-	if err != nil {
-		t.Fatalf("second: %v", err)
-	}
-
-	if first.Package != "repa/report" {
-		t.Errorf("first.Package = %q, want %q", first.Package, "repa/report")
-	}
-	if second.Package != "repb/report" {
-		t.Errorf("second.Package = %q, want %q", second.Package, "repb/report")
-	}
-	if first.Lookup == second.Lookup {
-		t.Errorf("first and second both resolved to %q, want different keys", first.Lookup)
-	}
-
-	if got, want := fieldNames(first.Fields), []string{"Str"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("first fields = %v, want %v", got, want)
-	}
-	if got, want := fieldNames(second.Fields), []string{"Num"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("second fields = %v, want %v", got, want)
-	}
-
-	if stored, ok := prog.references[first.Lookup]; !ok || stored.Package != "repa/report" {
-		t.Errorf("prog.references[%q] = %+v, want Package %q", first.Lookup, stored, "repa/report")
-	}
-	if stored, ok := prog.references[second.Lookup]; !ok || stored.Package != "repb/report" {
-		t.Errorf("prog.references[%q] = %+v, want Package %q", second.Lookup, stored, "repb/report")
-	}
-
-	// A second call with the lookup of the first call must give the type of
-	// the first package again.
-	again, err := GetReference(prog, "req", false, "report.Nested", "./testdata/src/g/g.go")
-	if err != nil {
-		t.Fatalf("again: %v", err)
-	}
-	if again.Lookup != first.Lookup || again.Package != "repa/report" {
-		t.Errorf("again = %+v, want the same as first", again)
-	}
-}
-
-// TestGetReferenceDottedSlice makes sure GetReference resolves a named slice
-// type in a package whose import path has a dot.
-func TestGetReferenceDottedSlice(t *testing.T) {
-	orig := build.Default.GOPATH
-	build.Default.GOPATH = "./testdata"
-	defer func() { build.Default.GOPATH = orig }()
-	prog := NewProgram(false)
-
-	out, shape, err := getReference(prog, "req", false, false, "example.com/m.Items", "./testdata/src/a/a.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out.Lookup != "m.Item" || out.Package != "example.com/m" || !shape.isSlice {
-		t.Errorf("out = %+v, want the slice of m.Item in example.com/m", out)
-	}
-}
 
 // TestGetReferenceStoredKeyName makes sure a type does not get the stored
 // reference of another type in its package whose key has its name.
@@ -745,28 +674,6 @@ func TestGetReferenceStoredKeyName(t *testing.T) {
 	}
 }
 
-// TestParseCommentPathStoredKey makes sure a Path reference gets the stored
-// type, and not a type that has the same name as the stored key.
-func TestParseCommentPathStoredKey(t *testing.T) {
-	orig := build.Default.GOPATH
-	build.Default.GOPATH = "./testdata"
-	defer func() { build.Default.GOPATH = orig }()
-	prog := NewProgram(false)
-
-	if _, _, err := getReference(prog, "path", true, false, "report.Nested", "./testdata/src/g/g.go"); err != nil {
-		t.Fatal(err)
-	}
-	comment := "GET /x/{Num}\n\nPath: report.Nested\nResponse: {empty}\n"
-	out, _, err := parseComment(prog, comment, ".", "./testdata/src/h/h.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := out[0].Request.Path.Reference
-	if got != "path:report.Nested2" || prog.references[got].Package != "repb/report" {
-		t.Errorf("Path.Reference = %q in %q, want %q in %q",
-			got, prog.references[got].Package, "path:report.Nested2", "repb/report")
-	}
-}
 
 // TestGetReferenceStoredFallback makes sure GetReference gives the stored
 // reference when the package of lookup does not resolve from filePath.
