@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"flag"
 	"go/build"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/teamwork/kommentaar/docparse"
+	"github.com/teamwork/kommentaar/html"
 	"github.com/teamwork/kommentaar/kconfig"
 	"github.com/teamwork/kommentaar/openapi2"
 	"github.com/teamwork/kommentaar/openapi3"
@@ -86,6 +88,23 @@ func TestOpenAPI2(t *testing.T) {
 			if d != "" {
 				t.Errorf("incorrect output: \n%s", out)
 				t.Fatalf("diff\n%v", d)
+			}
+
+			if len(wantErr) == 0 {
+				// The writers must leave the Program as they found it.
+				if err := openapi3.WriteYAML(io.Discard, prog); err != nil {
+					t.Fatal(err)
+				}
+				if err := html.WriteHTML(io.Discard, prog); err != nil {
+					t.Fatal(err)
+				}
+				again := bytes.NewBuffer(nil)
+				if err := openapi2.WriteYAML(again, prog); err != nil {
+					t.Fatal(err)
+				}
+				if d := diff.TextDiff(out, strings.TrimSpace(again.String())+"\n"); d != "" {
+					t.Fatalf("second write differs\n%v", d)
+				}
 			}
 
 			if len(wantJSON) > 1 {

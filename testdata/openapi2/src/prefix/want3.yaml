@@ -1,0 +1,29 @@
+openapi: 3.0.3
+info:
+  title: x
+  version: x
+paths:
+  /v1/things/{id}:
+    get:
+      operationId: GET_v1_things_{id}
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: 200 OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/prefix.resp'
+components:
+  schemas:
+    prefix.resp:
+      title: resp
+      type: object
+      properties:
+        id:
+          type: integer

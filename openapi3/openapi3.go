@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,7 +16,6 @@ import (
 	"github.com/imdario/mergo"
 	"github.com/teamwork/kommentaar/docparse"
 	"github.com/teamwork/kommentaar/internal/yamlout"
-	"github.com/teamwork/utils/v2/goutil"
 )
 
 const (
@@ -279,7 +277,7 @@ func buildOperation(prog *docparse.Program, e *docparse.Endpoint, path string,
 	}
 
 	if e.Request.Path != nil {
-		params, err := pathParams(prog, e.Request.Path, ref)
+		params, err := structParams(prog, e.Request.Path, "path", ref)
 		if err != nil {
 			return nil, err
 		}
@@ -324,65 +322,21 @@ func buildOperation(prog *docparse.Program, e *docparse.Endpoint, path string,
 	return op, nil
 }
 
-func pathParams(prog *docparse.Program, r *docparse.Ref, ref func(string) string) ([]Parameter, error) {
-	def, ok := prog.Reference(r.Reference)
-	if !ok || def.Schema == nil {
-		return nil, fmt.Errorf("no schema for path params %q", r.Reference)
-	}
-
-	names := make([]string, 0, len(def.Schema.Properties))
-	for name := range def.Schema.Properties {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-
-	params := make([]Parameter, 0, len(names))
-	for _, name := range names {
-		p := def.Schema.Properties[name]
-		description := p.Description
-		if p.OmitDoc {
-			description = ""
-		}
-		params = append(params, Parameter{
-			Name:        name,
-			In:          "path",
-			Description: description,
-			Required:    true,
-			Schema:      paramSchema(p, ref),
-		})
-	}
-	return params, nil
-}
-
 func structParams(prog *docparse.Program, r *docparse.Ref, in string,
 	ref func(string) string) ([]Parameter, error) {
 
-	def, ok := prog.Reference(r.Reference)
-	if !ok || def.Schema == nil {
-		return nil, fmt.Errorf("no schema for %s params %q", in, r.Reference)
+	ps, err := prog.Parameters(r)
+	if err != nil {
+		return nil, err
 	}
-
-	var params []Parameter
-	for _, f := range def.Fields {
-		name := goutil.TagName(f.KindField, in)
-		if name == "-" {
-			continue
-		}
-
-		schema := def.Schema.Properties[name]
-		if schema == nil {
-			return nil, fmt.Errorf("schema is nil for %s field %q in %q", in, name, r.Reference)
-		}
-		if schema.OmitDoc {
-			continue
-		}
-
+	params := make([]Parameter, 0, len(ps))
+	for _, p := range ps {
 		params = append(params, Parameter{
-			Name:        name,
+			Name:        p.Name,
 			In:          in,
-			Description: schema.Description,
-			Required:    slices.Contains(def.Schema.Required, name),
-			Schema:      paramSchema(schema, ref),
+			Description: p.Schema.Description,
+			Required:    p.Required,
+			Schema:      paramSchema(p.Schema, ref),
 		})
 	}
 	return params, nil
@@ -419,31 +373,17 @@ func requestBody(prog *docparse.Program, e *docparse.Endpoint, ref func(string) 
 }
 
 func formSchema(prog *docparse.Program, r *docparse.Ref, ref func(string) string) (*docparse.Schema, error) {
-	def, ok := prog.Reference(r.Reference)
-	if !ok || def.Schema == nil {
-		return nil, fmt.Errorf("no schema for form params %q", r.Reference)
+	params, err := prog.Parameters(r)
+	if err != nil {
+		return nil, err
 	}
-
 	schema := &docparse.Schema{Type: "object", Properties: map[string]*docparse.Schema{}}
-	for _, f := range def.Fields {
-		name := goutil.TagName(f.KindField, "form")
-		if name == "-" {
-			continue
-		}
-
-		p := def.Schema.Properties[name]
-		if p == nil {
-			return nil, fmt.Errorf("schema is nil for form field %q in %q", name, r.Reference)
-		}
-		if p.OmitDoc {
-			continue
-		}
-
-		field := paramSchema(p, ref)
-		field.Description = p.Description
-		schema.Properties[name] = field
-		if slices.Contains(def.Schema.Required, name) {
-			schema.Required = append(schema.Required, name)
+	for _, p := range params {
+		field := paramSchema(p.Schema, ref)
+		field.Description = p.Schema.Description
+		schema.Properties[p.Name] = field
+		if p.Required {
+			schema.Required = append(schema.Required, p.Name)
 		}
 	}
 	sort.Strings(schema.Required)

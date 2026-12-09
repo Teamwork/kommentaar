@@ -286,16 +286,21 @@ var mainTpl = template.Must(template.New("mainTpl").Funcs(funcMap).Parse(`
 
 // WriteHTML writes w as HTML.
 func WriteHTML(w io.Writer, prog *docparse.Program) error {
-	// Too hard to write template otherwise.
-	for i := range prog.Endpoints {
-		prog.Endpoints[i].Path = prog.Config.Basepath + prog.Config.Prefix + prog.Endpoints[i].Path
-
-		if len(prog.Endpoints[i].Tags) == 0 {
-			prog.Endpoints[i].Tags = []string{"default"}
+	// The template shows each Endpoint with its full path and at least one tag.
+	page := struct {
+		*docparse.Program
+		Endpoints []*docparse.Endpoint
+	}{Program: prog}
+	for _, e := range prog.Endpoints {
+		c := *e
+		c.Path = prog.Config.Basepath + prog.Config.Prefix + e.Path
+		if len(c.Tags) == 0 {
+			c.Tags = []string{"default"}
 		}
+		page.Endpoints = append(page.Endpoints, &c)
 	}
 
-	return mainTpl.Execute(w, prog)
+	return mainTpl.Execute(w, page)
 }
 
 // ServeHTML serves HTML documentation at addr.
