@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"go/ast"
-	"go/build"
 	"go/parser"
 	"go/token"
 	"os"
@@ -55,8 +54,8 @@ func TestFieldToProperty(t *testing.T) {
 		}},
 	}
 
-	build.Default.GOPATH = "./testdata"
-	ts, _, _, err := findType("./testdata/src/a/a.go", "a", "foo")
+	useTestdataGOPATH(t)
+	ts, _, _, err := newTypeSource().findType("./testdata/src/a/a.go", "a", "foo")
 	if err != nil {
 		t.Fatalf("could not parse file: %v", err)
 	}
@@ -134,7 +133,7 @@ func TestFieldToProperty(t *testing.T) {
 
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
-				ts, _, _, err := findType("./testdata/src/a/a.go", "a", "mapped")
+				ts, _, _, err := newTypeSource().findType("./testdata/src/a/a.go", "a", "mapped")
 				if err != nil {
 					t.Fatalf("could not parse file: %v", err)
 				}
@@ -175,7 +174,7 @@ func TestFieldToProperty(t *testing.T) {
 		}
 
 		prog := NewProgram(false)
-		ts, _, _, err := findType("./testdata/src/a/a.go", "a", "withExternalEnum")
+		ts, _, _, err := prog.types.findType("./testdata/src/a/a.go", "a", "withExternalEnum")
 		if err != nil {
 			t.Fatalf("could not parse file: %v", err)
 		}
@@ -209,7 +208,7 @@ func TestFieldToProperty(t *testing.T) {
 
 	t.Run("nested", func(t *testing.T) {
 		prog := NewProgram(false)
-		ts, _, _, err := findType("./testdata/src/a/a.go", "a", "nested")
+		ts, _, _, err := prog.types.findType("./testdata/src/a/a.go", "a", "nested")
 		if err != nil {
 			t.Fatalf("could not parse file: %v", err)
 		}
@@ -495,8 +494,8 @@ func TestResolveMap(t *testing.T) {
 		"selfRef": {Type: "object", AdditionalProperties: &Schema{Reference: "c.Tree"}},
 	}
 
-	build.Default.GOPATH = "./testdata"
-	ts, _, _, err := findType("./testdata/src/a/a.go", "a", "maps")
+	useTestdataGOPATH(t)
+	ts, _, _, err := newTypeSource().findType("./testdata/src/a/a.go", "a", "maps")
 	if err != nil {
 		t.Fatalf("could not parse file: %v", err)
 	}
@@ -542,8 +541,8 @@ func TestResolveMap(t *testing.T) {
 // takes the stored definition. The type is on a dotted import path, which
 // GetReference does not find in prog.references by its full lookup.
 func TestResolveMapStoredReference(t *testing.T) {
-	build.Default.GOPATH = "./testdata"
-	ts, _, _, err := findType("./testdata/src/a/a.go", "a", "maps")
+	useTestdataGOPATH(t)
+	ts, _, _, err := newTypeSource().findType("./testdata/src/a/a.go", "a", "maps")
 	if err != nil {
 		t.Fatalf("could not parse file: %v", err)
 	}
@@ -619,8 +618,8 @@ func referenceNames(prog *Program) []string {
 // resolve through the same Program, which is where GetReference renames the
 // second definition.
 func TestResolveMapPackageCollision(t *testing.T) {
-	build.Default.GOPATH = "./testdata"
-	ts, _, _, err := findType("./testdata/src/a/a.go", "a", "mapsCollide")
+	useTestdataGOPATH(t)
+	ts, _, _, err := newTypeSource().findType("./testdata/src/a/a.go", "a", "mapsCollide")
 	if err != nil {
 		t.Fatalf("could not parse file: %v", err)
 	}
@@ -671,10 +670,8 @@ func TestResolveMapPackageCollision(t *testing.T) {
 // field and a slice element each get their own $ref when their type's base
 // name collides with a type from another package.
 func TestFieldToPropertyPackageCollision(t *testing.T) {
-	orig := build.Default.GOPATH
-	build.Default.GOPATH = "./testdata"
-	defer func() { build.Default.GOPATH = orig }()
-	ts, _, _, err := findType("./testdata/src/a/a.go", "a", "collide")
+	useTestdataGOPATH(t)
+	ts, _, _, err := newTypeSource().findType("./testdata/src/a/a.go", "a", "collide")
 	if err != nil {
 		t.Fatalf("could not parse file: %v", err)
 	}
@@ -727,9 +724,7 @@ func TestFieldToPropertyPackageCollision(t *testing.T) {
 // the fields of the type that its own package declares, not a type from
 // another package that shares its base name.
 func TestFieldToPropertyGenerics(t *testing.T) {
-	orig := build.Default.GOPATH
-	build.Default.GOPATH = "./testdata"
-	defer func() { build.Default.GOPATH = orig }()
+	useTestdataGOPATH(t)
 
 	box := func(ref string) *Schema {
 		return &Schema{Type: "object", Properties: map[string]*Schema{
@@ -789,7 +784,7 @@ func TestFieldToPropertyGenerics(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.typ+"/"+tc.field, func(t *testing.T) {
-			ts, _, _, err := findType("./testdata/src/gen/gen.go", "gen", tc.typ)
+			ts, _, _, err := newTypeSource().findType("./testdata/src/gen/gen.go", "gen", tc.typ)
 			if err != nil {
 				t.Fatalf("could not parse file: %v", err)
 			}
@@ -825,9 +820,7 @@ func TestFieldToPropertyGenerics(t *testing.T) {
 }
 
 func TestGetReferenceEmbedPackageCollision(t *testing.T) {
-	orig := build.Default.GOPATH
-	build.Default.GOPATH = "./testdata"
-	defer func() { build.Default.GOPATH = orig }()
+	useTestdataGOPATH(t)
 	prog := NewProgram(false)
 	prog.Config.StructTag = "json"
 
@@ -867,9 +860,7 @@ func TestGetReferenceEmbedPackageCollision(t *testing.T) {
 // field type gets to the caller. A map value is the exception: resolveMap
 // gives an open object.
 func TestInvalidNestedReference(t *testing.T) {
-	orig := build.Default.GOPATH
-	build.Default.GOPATH = "./testdata"
-	defer func() { build.Default.GOPATH = orig }()
+	useTestdataGOPATH(t)
 
 	t.Run("findNested", func(t *testing.T) {
 		prog := NewProgram(false)
@@ -889,7 +880,7 @@ func TestInvalidNestedReference(t *testing.T) {
 		}
 	})
 
-	ts, _, _, err := findType("./testdata/src/a/a.go", "a", "invalidRefs")
+	ts, _, _, err := newTypeSource().findType("./testdata/src/a/a.go", "a", "invalidRefs")
 	if err != nil {
 		t.Fatalf("could not parse file: %v", err)
 	}

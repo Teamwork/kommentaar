@@ -35,13 +35,10 @@ func TestExampleDir(t *testing.T) {
 }
 
 func TestFindCommentsImportsNoPackage(t *testing.T) {
-	resolvedPkgCache.Clear()
-	astFileCache.Clear()
-	declsCache = make(map[string][]declCache)
-
+	prog := NewProgram(false)
 	var imported []string
-	orig := importPackage
-	importPackage = func(path string, mode build.ImportMode) (*build.Package, error) {
+	orig := prog.types.importPackage
+	prog.types.importPackage = func(path string, mode build.ImportMode) (*build.Package, error) {
 		// go/build runs go list for any path that is not a directory or in GOROOT.
 		std, _ := os.Stat(filepath.Join(build.Default.GOROOT, "src", path))
 		if !filepath.IsAbs(path) && !strings.HasPrefix(path, ".") && std == nil {
@@ -49,9 +46,7 @@ func TestFindCommentsImportsNoPackage(t *testing.T) {
 		}
 		return orig(path, mode)
 	}
-	defer func() { importPackage = orig }()
 
-	prog := NewProgram(false)
 	prog.Config.Packages = []string{"../example"}
 	prog.Config.StructTag = "json"
 	prog.Config.Output = func(io.Writer, *Program) error { return nil }
@@ -65,8 +60,9 @@ func TestFindCommentsImportsNoPackage(t *testing.T) {
 }
 
 func TestFindType(t *testing.T) {
+	src := newTypeSource()
 	t.Run("absolute", func(t *testing.T) {
-		ts, path, pkg, err := findType("", "net/http", "Header")
+		ts, path, pkg, err := src.findType("", "net/http", "Header")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -83,7 +79,7 @@ func TestFindType(t *testing.T) {
 			t.Fatalf("path == %v", path)
 		}
 
-		p, ok := declsCache["net/http"]
+		p, ok := src.decls["net/http"]
 		if !ok {
 			t.Fatal("not stored in cache?")
 		}
@@ -93,7 +89,7 @@ func TestFindType(t *testing.T) {
 		}
 
 		// Make sure it works from cache as well.
-		tsCached, pathCached, pkgCached, err := findType("", "net/http", "Header")
+		tsCached, pathCached, pkgCached, err := src.findType("", "net/http", "Header")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -109,7 +105,7 @@ func TestFindType(t *testing.T) {
 	})
 
 	t.Run("relative", func(t *testing.T) {
-		ts, path, pkg, err := findType("../example/example.go", "exampleimport", "Foo")
+		ts, path, pkg, err := src.findType("../example/example.go", "exampleimport", "Foo")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -150,7 +146,7 @@ func TestFindType(t *testing.T) {
 
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
-				_, _, _, err := findType(tt.inFile, tt.inPkgPath, tt.inName)
+				_, _, _, err := src.findType(tt.inFile, tt.inPkgPath, tt.inName)
 				if !test.ErrorContains(err, tt.wantErr) {
 					t.Fatalf("\nwant: %v\ngot:  %v", tt.wantErr, err)
 				}

@@ -1,7 +1,6 @@
 package docparse
 
 import (
-	"go/build"
 	"reflect"
 	"sort"
 	"testing"
@@ -76,9 +75,7 @@ func TestReferenceIdentity(t *testing.T) {
 		}, []string{"m.Item"}},
 	}
 
-	orig := build.Default.GOPATH
-	build.Default.GOPATH = "./testdata"
-	defer func() { build.Default.GOPATH = orig }()
+	useTestdataGOPATH(t)
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

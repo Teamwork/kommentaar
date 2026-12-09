@@ -2,7 +2,6 @@ package docparse
 
 import (
 	"go/ast"
-	"go/build"
 	"strings"
 	"testing"
 
@@ -50,8 +49,8 @@ func TestResolveArrayElements(t *testing.T) {
 		"ch": {wantErr: "unknown array type: *ast.ChanType"},
 	}
 
-	build.Default.GOPATH = "./testdata"
-	ts, _, _, err := findType("./testdata/src/elem/elem.go", "elem", "elems")
+	useTestdataGOPATH(t)
+	ts, _, _, err := newTypeSource().findType("./testdata/src/elem/elem.go", "elem", "elems")
 	if err != nil {
 		t.Fatalf("could not parse file: %v", err)
 	}

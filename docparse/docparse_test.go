@@ -2,7 +2,6 @@ package docparse
 
 import (
 	"fmt"
-	"go/build"
 	"reflect"
 	"testing"
 
@@ -641,14 +640,10 @@ func TestParseResponse(t *testing.T) {
 	}
 }
 
-
-
 // TestGetReferenceStoredKeyName makes sure a type does not get the stored
 // reference of another type in its package whose key has its name.
 func TestGetReferenceStoredKeyName(t *testing.T) {
-	orig := build.Default.GOPATH
-	build.Default.GOPATH = "./testdata"
-	defer func() { build.Default.GOPATH = orig }()
+	useTestdataGOPATH(t)
 	prog := NewProgram(false)
 
 	if _, err := GetReference(prog, "req", false, "report.Nested", "./testdata/src/g/g.go"); err != nil {
@@ -674,13 +669,10 @@ func TestGetReferenceStoredKeyName(t *testing.T) {
 	}
 }
 
-
 // TestGetReferenceStoredFallback makes sure GetReference gives the stored
 // reference when the package of lookup does not resolve from filePath.
 func TestGetReferenceStoredFallback(t *testing.T) {
-	orig := build.Default.GOPATH
-	build.Default.GOPATH = "./testdata"
-	defer func() { build.Default.GOPATH = orig }()
+	useTestdataGOPATH(t)
 	prog := NewProgram(false)
 
 	if _, err := GetReference(prog, "req", false, "report.Nested", "./testdata/src/g/g.go"); err != nil {
@@ -699,9 +691,7 @@ func TestGetReferenceStoredFallback(t *testing.T) {
 // TestGetReferenceFieldWhitelist makes sure a {field-whitelist} field keeps
 // only the fields in the list.
 func TestGetReferenceFieldWhitelist(t *testing.T) {
-	orig := build.Default.GOPATH
-	build.Default.GOPATH = "./testdata"
-	defer func() { build.Default.GOPATH = orig }()
+	useTestdataGOPATH(t)
 	prog := NewProgram(false)
 	prog.Config.StructTag = "json"
 

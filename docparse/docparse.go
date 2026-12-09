@@ -27,6 +27,7 @@ type Program struct {
 	references map[string]Reference // By key: see referenceLookup.
 
 	jsonKeys map[string]map[string]jsonKey // By reference lookup.
+	types    *typeSource
 }
 
 // Config for the program.
@@ -73,13 +74,10 @@ type DefaultResponse struct {
 func NewProgram(dbg bool) *Program {
 	printDebug = dbg
 
-	// Clear cache; otherwise tests with -count 2 fail.
-	// TODO: figure out why; should work really.
-	declsCache = make(map[string][]declCache)
-
 	return &Program{
 		references: make(map[string]Reference),
 		jsonKeys:   make(map[string]map[string]jsonKey),
+		types:      newTypeSource(),
 		Config: Config{
 			DefaultRequestCt:  "application/json",
 			DefaultResponseCt: "application/json",
@@ -403,7 +401,7 @@ func parseComment(prog *Program, comment, _, filePath string) ([]*Endpoint, int,
 
 			lookup := m[1:] // strip "$"
 			name, pkg := ParseLookup(lookup, filePath)
-			vs, _, _, err := findValue(filePath, pkg, name)
+			vs, _, _, err := prog.types.findValue(filePath, pkg, name)
 			if err != nil {
 				expandErr = fmt.Errorf("%s: findValue: %v", m, err)
 				return ""

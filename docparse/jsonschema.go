@@ -387,12 +387,12 @@ start:
 				typ = &ast.Ident{Name: resolvedName}
 			}
 		}
-		if err := fillEnumVariations(&p, ref.File, pkg, typ.Name); err != nil {
+		if err := fillEnumVariations(prog, &p, ref.File, pkg, typ.Name); err != nil {
 			return nil, err
 		}
 		if mappedType == "" {
 			// Only check for canonicalType if this isn't mapped.
-			canon, err := canonicalType(ref.File, pkg, typ)
+			canon, err := canonicalType(prog, ref.File, pkg, typ)
 			if err != nil {
 				return nil, fmt.Errorf("cannot get canonical type: %v", err)
 			}
@@ -447,7 +447,7 @@ start:
 		}
 
 		// Only check for canonicalType if this isn't mapped.
-		canon, err := canonicalType(ref.File, pkgSel.Name, typ.Sel)
+		canon, err := canonicalType(prog, ref.File, pkgSel.Name, typ.Sel)
 		if err != nil {
 			return nil, fmt.Errorf("cannot get canonical type: %v", err)
 		}
@@ -455,7 +455,7 @@ start:
 			// Resolve enum variations before goto start: after re-entry the
 			// type name becomes the canonical primitive (e.g. "string") and
 			// getEnumVariations would look for the wrong type.
-			if err := fillEnumVariations(&p, ref.File, pkg, name.Name); err != nil {
+			if err := fillEnumVariations(prog, &p, ref.File, pkg, name.Name); err != nil {
 				return nil, err
 			}
 			sw = canon
@@ -465,7 +465,7 @@ start:
 		// Deal with array.
 		// TODO: don't do this inline but at the end. Reason it doesn't work not
 		// is because we always use GetReference().
-		ts, _, importPath, err := findType(ref.File, pkg, name.Name)
+		ts, _, importPath, err := prog.types.findType(ref.File, pkg, name.Name)
 		if err != nil {
 			return nil, err
 		}
@@ -642,7 +642,7 @@ func fillGenericsSchema(
 	generics map[string]string,
 	indices ...ast.Expr,
 ) error {
-	genericsType, genericsFilePath, resolvedPkg, err := findType(ref.File, genericsPkg, genericsIdent.Name)
+	genericsType, genericsFilePath, resolvedPkg, err := prog.types.findType(ref.File, genericsPkg, genericsIdent.Name)
 	if err != nil {
 		return fmt.Errorf("cannot find generic type: %v", err)
 	}
@@ -678,7 +678,7 @@ func fillGenericsSchema(
 			// Cross-package type argument: resolve the import alias to the
 			// full package path so it can be looked up unambiguously later,
 			// regardless of which file provides the resolution context.
-			resolvedArgPkg, _, resolveErr := resolvePackage(ref.File, argPkg)
+			resolvedArgPkg, _, resolveErr := prog.types.resolvePackage(ref.File, argPkg)
 			if resolveErr != nil {
 				return fmt.Errorf("cannot resolve package %q for generic type argument: %v", argPkg, resolveErr)
 			}
@@ -715,11 +715,11 @@ func fillGenericsSchema(
 
 // fillEnumVariations populates p.Enum if p.Type is "enum" and no values have
 // been set yet. It is a no-op otherwise.
-func fillEnumVariations(p *Schema, currentFile, pkgPath, typeName string) error {
+func fillEnumVariations(prog *Program, p *Schema, currentFile, pkgPath, typeName string) error {
 	if p.Type != "enum" || len(p.Enum) != 0 {
 		return nil
 	}
-	variations, err := getEnumVariations(currentFile, pkgPath, typeName)
+	variations, err := getEnumVariations(prog, currentFile, pkgPath, typeName)
 	if err != nil {
 		return err
 	}
@@ -728,12 +728,12 @@ func fillEnumVariations(p *Schema, currentFile, pkgPath, typeName string) error 
 }
 
 // Helper function to extract enum variations from a file.
-func getEnumVariations(currentFile, pkgPath, typeName string) ([]string, error) {
-	resolvedPath, pkg, err := resolvePackage(currentFile, pkgPath)
+func getEnumVariations(prog *Program, currentFile, pkgPath, typeName string) ([]string, error) {
+	resolvedPath, pkg, err := prog.types.resolvePackage(currentFile, pkgPath)
 	if err != nil {
 		return nil, fmt.Errorf("could not resolve package: %v", err)
 	}
-	decls, err := getDecls(pkg, resolvedPath)
+	decls, err := prog.types.getDecls(pkg, resolvedPath)
 	if err != nil {
 		return nil, err
 	}
@@ -838,7 +838,7 @@ func resolveMap(
 		return nil
 	}
 
-	ts, _, importPath, err := findType(ref.File, vpkg, vtyp.Name)
+	ts, _, importPath, err := prog.types.findType(ref.File, vpkg, vtyp.Name)
 	if err != nil {
 		dbg("ERR, Could not find additionalProperties: %s", err.Error())
 		return nil
@@ -932,7 +932,7 @@ arrayStart:
 		// the switch. Resolve pkg the same way as the selector case below.
 		p.Items.Type = ""
 		name = typ
-		if ts, _, resolved, err := findType(ref.File, pkg, typ.Name); err == nil {
+		if ts, _, resolved, err := prog.types.findType(ref.File, pkg, typ.Name); err == nil {
 			elem, importPath = ts, resolved
 		} else {
 			importPath = pkg
@@ -951,7 +951,7 @@ arrayStart:
 		name = typ.Sel
 
 		// handle import aliases
-		ts, _, resolved, err := findType(ref.File, pkg, name.Name)
+		ts, _, resolved, err := prog.types.findType(ref.File, pkg, name.Name)
 		if err != nil {
 			return fmt.Errorf("resolveArray: findType: %v", err)
 		}
@@ -1018,7 +1018,7 @@ arrayStart:
 		}
 		p.Items.Type = t
 		if isEnum && len(p.Items.Enum) == 0 {
-			if variations, err := getEnumVariations(ref.File, pkg, name.Name); len(variations) > 0 {
+			if variations, err := getEnumVariations(prog, ref.File, pkg, name.Name); len(variations) > 0 {
 				p.Items.Enum = variations
 			} else if err != nil {
 				return err
@@ -1109,14 +1109,14 @@ func JSONSchemaType(t string) string {
 	return t
 }
 
-func getTypeInfo(_ *Program, lookup, filePath string) (string, error) {
+func getTypeInfo(prog *Program, lookup, filePath string) (string, error) {
 	// TODO: REMOVE THE prog PARAM, as this function is not
 	// using it anymore.
 	dbg("getTypeInfo: %#v in %#v", lookup, filePath)
 	name, pkg := ParseLookup(lookup, filePath)
 
 	// Find type.
-	ts, _, _, err := findType(filePath, pkg, name)
+	ts, _, _, err := prog.types.findType(filePath, pkg, name)
 	if err != nil {
 		return "", err
 	}
@@ -1133,7 +1133,7 @@ func getTypeInfo(_ *Program, lookup, filePath string) (string, error) {
 }
 
 // Get the canonical type.
-func canonicalType(currentFile, pkgPath string, typ *ast.Ident) (ast.Expr, error) {
+func canonicalType(prog *Program, currentFile, pkgPath string, typ *ast.Ident) (ast.Expr, error) {
 	if goutil.PredeclaredType(typ.Name) {
 		return nil, nil
 	}
@@ -1141,7 +1141,7 @@ func canonicalType(currentFile, pkgPath string, typ *ast.Ident) (ast.Expr, error
 	var ts *ast.TypeSpec
 	if typ.Obj == nil {
 		var err error
-		ts, _, _, err = findType(currentFile, pkgPath, typ.Name)
+		ts, _, _, err = prog.types.findType(currentFile, pkgPath, typ.Name)
 		if err != nil {
 			return nil, err
 		}
