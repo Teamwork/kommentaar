@@ -86,6 +86,11 @@ func FindComments(w io.Writer, prog *Program) error {
 		}
 	}
 
+	for _, pkg := range pkgs {
+		if !strings.HasSuffix(pkg.Name, "_test") && len(pkg.GoFiles) > 0 {
+			storeLoadedPackage(pkg)
+		}
+	}
 	preloadPackages(parsed)
 
 	allErr := []error{}
@@ -178,20 +183,23 @@ func preloadPackages(parsed []parsedFile) {
 		if pkg.PkgPath == "" || len(pkg.GoFiles) == 0 {
 			continue
 		}
-		dir := filepath.Dir(pkg.GoFiles[0])
-		var baseNames []string
-		for _, f := range pkg.GoFiles {
-			baseNames = append(baseNames, filepath.Base(f))
-		}
-		bp := &build.Package{
-			Dir:        dir,
-			GoFiles:    baseNames,
-			Name:       pkg.Name,
-			ImportPath: pkg.PkgPath,
-		}
-		resolvedPkgCache.Store(pkg.PkgPath, pkgResult{pkg: bp})
-		getDecls(bp, pkg.PkgPath) //nolint:errcheck
+		storeLoadedPackage(pkg)
 	}
+}
+
+func storeLoadedPackage(pkg *packages.Package) {
+	var baseNames []string
+	for _, f := range pkg.GoFiles {
+		baseNames = append(baseNames, filepath.Base(f))
+	}
+	bp := &build.Package{
+		Dir:        filepath.Dir(pkg.GoFiles[0]),
+		GoFiles:    baseNames,
+		Name:       pkg.Name,
+		ImportPath: pkg.PkgPath,
+	}
+	resolvedPkgCache.Store(pkg.PkgPath, pkgResult{pkg: bp})
+	getDecls(bp, pkg.PkgPath) //nolint:errcheck
 }
 
 type declCache struct {
