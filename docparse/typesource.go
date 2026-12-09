@@ -236,7 +236,7 @@ func (s *typeSource) resolvePackage(currentFile, pkgPath string) (
 	resolvedPath = pkgPath
 
 	// go/build runs go list for each lookup, and an import name such as
-	// "viewtask" never resolves as a path, so try the file's imports first.
+	// An import name such as "mypkg" never resolves as a path, so try the file's imports first.
 	if currentFile != "" && !strings.Contains(pkgPath, "/") {
 		r, rerr := goutil.ResolveImport(currentFile, pkgPath)
 		if rerr == nil && r != "" && r != "." && r != pkgPath {
