@@ -525,7 +525,7 @@ func getReference(prog *Program, context string, isEmbed bool, lookup, filePath 
 	// reference with the key lookup, if there is one.
 	ts, foundPath, resolvedPkg, err := findType(filePath, pkg, name)
 	if err != nil {
-		if ref, ok := prog.References[lookup]; ok {
+		if ref, ok := prog.References[locationPrefix(context)+lookup]; ok {
 			return &ref, shape, nil
 		}
 		return nil, shape, err
@@ -535,7 +535,7 @@ func getReference(prog *Program, context string, isEmbed bool, lookup, filePath 
 	// Use the stored reference if there is one. The key comes from the
 	// import path and not from lookup. Two files can give one package
 	// different names, and two packages can have the same base name.
-	if key, stored := referenceLookup(prog, pkg, name); stored {
+	if key, stored := referenceLookup(prog, context, pkg, name); stored {
 		ref := prog.References[key]
 		return &ref, shape, nil
 	}
@@ -641,7 +641,7 @@ func getReference(prog *Program, context string, isEmbed bool, lookup, filePath 
 		}
 	}
 
-	ref.Lookup, _ = referenceLookup(prog, pkg, name)
+	ref.Lookup, _ = referenceLookup(prog, context, pkg, name)
 	prog.References[ref.Lookup] = ref
 	var (
 		nested       []nestedEmbed
@@ -722,12 +722,22 @@ func getReference(prog *Program, context string, isEmbed bool, lookup, filePath 
 	return &ref, shape, nil
 }
 
+// locationPrefix gives the prefix of the prog.References keys of the Location
+// of context. A body has none, so its key is its Definition name.
+func locationPrefix(context string) string {
+	switch context {
+	case ctxPath, ctxQuery, ctxForm:
+		return context + ":"
+	}
+	return ""
+}
+
 // referenceLookup gives the prog.References key for the type name in the
-// package at importPath, and reports whether that key holds it already. Two
-// packages that share a base name get "report.Nested" and
-// "report.Nested2".
-func referenceLookup(prog *Program, importPath, name string) (lookup string, stored bool) {
-	base := path.Base(importPath) + "." + name
+// package at importPath, used in the Location of context, and reports whether
+// that key holds it already. Two packages that share a base name get
+// "report.Nested" and "report.Nested2".
+func referenceLookup(prog *Program, context, importPath, name string) (lookup string, stored bool) {
+	base := locationPrefix(context) + path.Base(importPath) + "." + name
 	lookup = base
 	for i := 2; ; i++ {
 		ref, ok := prog.References[lookup]
@@ -1033,7 +1043,7 @@ start:
 	if err != nil {
 		return "", fmt.Errorf("%v.%v: %v", pkg, name, err)
 	}
-	key, stored := referenceLookup(prog, importPath, name.Name)
+	key, stored := referenceLookup(prog, context, importPath, name.Name)
 	if !stored {
 		if err := resolveType(prog, context, isEmbed, name, filePath, pkg); err != nil {
 			return "", fmt.Errorf("%v.%v: %v", pkg, name, err)

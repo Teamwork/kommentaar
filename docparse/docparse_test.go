@@ -248,7 +248,7 @@ Response 200: {empty}
 				Method: "POST",
 				Path:   "/path/{Name}/{Address}",
 				Request: Request{
-					Path: &Ref{Reference: "mail.Address"},
+					Path: &Ref{Reference: "path:mail.Address"},
 				}},
 			}},
 
@@ -753,7 +753,7 @@ func TestParseCommentPathStoredKey(t *testing.T) {
 	defer func() { build.Default.GOPATH = orig }()
 	prog := NewProgram(false)
 
-	if _, err := GetReference(prog, "req", false, "report.Nested", "./testdata/src/g/g.go"); err != nil {
+	if _, err := GetReference(prog, "path", false, "report.Nested", "./testdata/src/g/g.go"); err != nil {
 		t.Fatal(err)
 	}
 	comment := "GET /x/{Num}\n\nPath: report.Nested\nResponse: {empty}\n"
@@ -761,8 +761,10 @@ func TestParseCommentPathStoredKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := out[0].Request.Path.Reference; got != "report.Nested2" {
-		t.Errorf("Path.Reference = %q, want %q", got, "report.Nested2")
+	got := out[0].Request.Path.Reference
+	if got != "path:report.Nested2" || prog.References[got].Package != "repb/report" {
+		t.Errorf("Path.Reference = %q in %q, want %q in %q",
+			got, prog.References[got].Package, "path:report.Nested2", "repb/report")
 	}
 }
 
