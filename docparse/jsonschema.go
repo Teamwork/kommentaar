@@ -168,7 +168,10 @@ const (
 	paramEnum      = "enum"
 )
 
-func setTags(name, fName string, p *Schema, tags []string) error {
+// setTags sets the properties that tags give the schema p of the field name,
+// which is in the Go file at file. A {schema: path} tag only records the path:
+// fieldToSchema loads the file.
+func setTags(name, file string, p *Schema, tags []string) error {
 	for _, t := range tags {
 		switch t {
 
@@ -262,11 +265,7 @@ func setTags(name, fName string, p *Schema, tags []string) error {
 				}
 
 			case strings.HasPrefix(t, "schema: "):
-				p.CustomSchema = filepath.Join(filepath.Dir(fName), t[8:])
-				err := readAndUnmarshalSchemaFile(p.CustomSchema, p)
-				if err != nil {
-					return fmt.Errorf("custom schema: %v", err)
-				}
+				p.CustomSchema = filepath.Join(filepath.Dir(file), t[8:])
 			case strings.HasPrefix(t, "field-whitelist: "):
 				for _, e := range strings.Split(t[17:], " ") {
 					e = strings.TrimSpace(e)
@@ -323,6 +322,9 @@ func fieldToSchema(
 
 	// Don't need to carry on if we're loading our own schema.
 	if p.CustomSchema != "" {
+		if err := readAndUnmarshalSchemaFile(p.CustomSchema, &p); err != nil {
+			return nil, fmt.Errorf("custom schema: %v", err)
+		}
 		return &p, nil
 	}
 

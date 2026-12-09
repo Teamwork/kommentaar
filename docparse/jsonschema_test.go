@@ -914,7 +914,9 @@ func TestInvalidNestedReference(t *testing.T) {
 	}
 }
 
-func TestSetTagsCustomSchema(t *testing.T) {
+// TestFieldToSchemaCustomSchema covers a {schema: path} tag, whose file gives
+// the schema of the field, together with the {required} tag.
+func TestFieldToSchemaCustomSchema(t *testing.T) {
 	dir := t.TempDir()
 	files := map[string]string{
 		"s.yaml":    "type: object\nrequired: [id]\nproperties:\n  id:\n    type: integer\n",
@@ -939,8 +941,18 @@ func TestSetTagsCustomSchema(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			var p Schema
-			if err := setTags("f", filepath.Join(dir, "in.go"), &p, tc.tags); err != nil {
+			doc := ""
+			for _, tag := range tc.tags {
+				doc += " {" + tag + "}"
+			}
+			f := &ast.Field{
+				Names: []*ast.Ident{{Name: "F"}},
+				Type:  &ast.Ident{Name: "string"},
+				Doc:   &ast.CommentGroup{List: []*ast.Comment{{Text: "//" + doc}}},
+			}
+			p, err := fieldToSchema(NewProgram(false), "f", "json",
+				Reference{File: filepath.Join(dir, "in.go"), Context: "resp"}, f, nil)
+			if err != nil {
 				t.Fatal(err)
 			}
 			if !reflect.DeepEqual(p.Required, tc.wantRequired) {
