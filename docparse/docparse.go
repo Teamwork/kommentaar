@@ -24,7 +24,7 @@ import (
 type Program struct {
 	Config     Config
 	Endpoints  []*Endpoint
-	References map[string]Reference
+	references map[string]Reference // By key: see referenceLookup.
 
 	jsonKeys map[string]map[string]jsonKey // By reference lookup.
 }
@@ -78,7 +78,7 @@ func NewProgram(dbg bool) *Program {
 	declsCache = make(map[string][]declCache)
 
 	return &Program{
-		References: make(map[string]Reference),
+		references: make(map[string]Reference),
 		jsonKeys:   make(map[string]map[string]jsonKey),
 		Config: Config{
 			DefaultRequestCt:  "application/json",
@@ -90,6 +90,24 @@ func NewProgram(dbg bool) *Program {
 			Debug: dbg,
 		},
 	}
+}
+
+// Reference gives the Reference that a Ref names.
+func (prog *Program) Reference(key string) (Reference, bool) {
+	ref, ok := prog.references[key]
+	return ref, ok
+}
+
+// Definitions gives every Reference that can be a Definition, by Definition
+// name.
+func (prog *Program) Definitions() map[string]Reference {
+	defs := make(map[string]Reference, len(prog.references))
+	for k, ref := range prog.references {
+		if !ref.top {
+			defs[k] = ref
+		}
+	}
+	return defs
 }
 
 var printDebug bool
@@ -149,7 +167,7 @@ func (prog *Program) BodySchema(r *Ref, refName func(string) string) *Schema {
 	}
 	if r.Wrapper != "" {
 		s = &Schema{
-			Title:      prog.References[r.Reference].Name,
+			Title:      prog.references[r.Reference].Name,
 			Type:       "object",
 			Properties: map[string]*Schema{r.Wrapper: s},
 		}
@@ -275,7 +293,7 @@ func parseComment(prog *Program, comment, _, filePath string) ([]*Endpoint, int,
 				e.Request.Path, err = parseRefValue(prog, "path", h[2], filePath)
 
 				if err == nil {
-					pathRef := prog.References[e.Request.Path.Reference]
+					pathRef := prog.references[e.Request.Path.Reference]
 					pp := PathParams(e.Path)
 					for _, p := range pathRef.Fields {
 						name := goutil.TagName(p.KindField, "path") // TODO: hardcoded path

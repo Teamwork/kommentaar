@@ -241,7 +241,7 @@ func write(outFormat string, w io.Writer, prog *docparse.Program) error {
 	}
 
 	schemas := map[string]docparse.Schema{}
-	for k, v := range prog.References {
+	for k, v := range prog.Definitions() {
 		if v.Schema == nil {
 			return fmt.Errorf("schema is nil for %q", k)
 		}
@@ -330,7 +330,7 @@ func buildOperation(prog *docparse.Program, e *docparse.Endpoint, path string,
 }
 
 func pathParams(prog *docparse.Program, r *docparse.Ref, ref func(string) string) ([]Parameter, error) {
-	def, ok := prog.References[r.Reference]
+	def, ok := prog.Reference(r.Reference)
 	if !ok || def.Schema == nil {
 		return nil, fmt.Errorf("no schema for path params %q", r.Reference)
 	}
@@ -362,7 +362,7 @@ func pathParams(prog *docparse.Program, r *docparse.Ref, ref func(string) string
 func structParams(prog *docparse.Program, r *docparse.Ref, in string,
 	ref func(string) string) ([]Parameter, error) {
 
-	def, ok := prog.References[r.Reference]
+	def, ok := prog.Reference(r.Reference)
 	if !ok || def.Schema == nil {
 		return nil, fmt.Errorf("no schema for %s params %q", in, r.Reference)
 	}
@@ -424,7 +424,7 @@ func requestBody(prog *docparse.Program, e *docparse.Endpoint, ref func(string) 
 }
 
 func formSchema(prog *docparse.Program, r *docparse.Ref, ref func(string) string) (*docparse.Schema, error) {
-	def, ok := prog.References[r.Reference]
+	def, ok := prog.Reference(r.Reference)
 	if !ok || def.Schema == nil {
 		return nil, fmt.Errorf("no schema for form params %q", r.Reference)
 	}

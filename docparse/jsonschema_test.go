@@ -540,7 +540,7 @@ func TestResolveMap(t *testing.T) {
 
 // TestResolveMapStoredReference makes sure that a second map of a stored type
 // takes the stored definition. The type is on a dotted import path, which
-// GetReference does not find in prog.References by its full lookup.
+// GetReference does not find in prog.references by its full lookup.
 func TestResolveMapStoredReference(t *testing.T) {
 	build.Default.GOPATH = "./testdata"
 	ts, _, _, err := findType("./testdata/src/a/a.go", "a", "maps")
@@ -573,13 +573,13 @@ func TestResolveMapStoredReference(t *testing.T) {
 		assertReferencesDefined(t, prog, out)
 	}
 
-	if got := prog.References["m.Item"].Context; got != "req" {
+	if got := prog.references["m.Item"].Context; got != "req" {
 		t.Errorf("m.Item context = %q, want %q", got, "req")
 	}
 }
 
 // assertReferencesDefined reports every $ref in s that has no definition in
-// prog.References. A reference that nothing defines gives an unusable
+// prog.references. A reference that nothing defines gives an unusable
 // document.
 func assertReferencesDefined(t *testing.T, prog *Program, s *Schema) {
 	t.Helper()
@@ -587,7 +587,7 @@ func assertReferencesDefined(t *testing.T, prog *Program, s *Schema) {
 		return
 	}
 	if s.Reference != "" {
-		if _, ok := prog.References[s.Reference]; !ok {
+		if _, ok := prog.references[s.Reference]; !ok {
 			t.Errorf("no definition for reference %q; defined: %v",
 				s.Reference, referenceNames(prog))
 		}
@@ -606,8 +606,8 @@ func fieldNames(fields []Param) []string {
 }
 
 func referenceNames(prog *Program) []string {
-	names := make([]string, 0, len(prog.References))
-	for name := range prog.References {
+	names := make([]string, 0, len(prog.references))
+	for name := range prog.references {
 		names = append(names, name)
 	}
 	sort.Strings(names)
@@ -661,7 +661,7 @@ func TestResolveMapPackageCollision(t *testing.T) {
 		if got != want[name].ref {
 			t.Errorf("%v: reference = %q, want %q", name, got, want[name].ref)
 		}
-		if pkg := prog.References[got].Package; pkg != want[name].pkg {
+		if pkg := prog.references[got].Package; pkg != want[name].pkg {
 			t.Errorf("%v: %q is from package %q, want %q", name, got, pkg, want[name].pkg)
 		}
 	}
@@ -713,7 +713,7 @@ func TestFieldToPropertyPackageCollision(t *testing.T) {
 		if got != want[name].ref {
 			t.Errorf("%v: reference = %q, want %q", name, got, want[name].ref)
 		}
-		stored := prog.References[got]
+		stored := prog.references[got]
 		if stored.Package != want[name].pkg {
 			t.Errorf("%v: %q is from package %q, want %q", name, got, stored.Package, want[name].pkg)
 		}
@@ -847,14 +847,14 @@ func TestGetReferenceEmbedPackageCollision(t *testing.T) {
 		t.Errorf("collideEmbedSecond fields = %v, want %v", got, want)
 	}
 
-	nested1, ok := prog.References["report.Nested"]
+	nested1, ok := prog.references["report.Nested"]
 	if !ok || nested1.Package != "repa/report" {
 		t.Errorf("report.Nested = %+v, want Package %q", nested1, "repa/report")
 	}
 	if nested1.Context != "req" {
 		t.Errorf("report.Nested context = %q, want %q", nested1.Context, "req")
 	}
-	nested2, ok := prog.References["report.Nested2"]
+	nested2, ok := prog.references["report.Nested2"]
 	if !ok || nested2.Package != "repb/report" {
 		t.Errorf("report.Nested2 = %+v, want Package %q", nested2, "repb/report")
 	}

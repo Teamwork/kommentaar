@@ -34,6 +34,8 @@ type parsedFile struct {
 
 // FindComments finds all comments in the given paths or packages.
 func FindComments(w io.Writer, prog *Program) error {
+	prog.Endpoints = nil
+
 	pkgs, err := goutil.Expand(prog.Config.Packages, packages.NeedName|packages.NeedFiles)
 	if err != nil {
 		return err
@@ -484,14 +486,14 @@ func (err ErrNotStruct) Error() string {
 // "example.com/bar.SomeStruct"), or something from an imported package (e.g.
 // "models.SomeStruct").
 //
-// References are stored in prog.References. This also finds and stores all
+// References are stored in prog.references. This also finds and stores all
 // nested references, so for:
 //
 //	type Foo struct {
 //	  Field Bar
 //	}
 //
-// A GetReference("Foo", "") call will add two entries to prog.References: Foo
+// A GetReference("Foo", "") call will add two entries to prog.references: Foo
 // and Bar (but only Foo is returned).
 func GetReference(prog *Program, context string, isEmbed bool, lookup, filePath string) (*Reference, error) {
 	ref, _, err := getReference(prog, context, false, isEmbed, lookup, filePath)
@@ -528,7 +530,7 @@ func getReference(prog *Program, context string, top, isEmbed bool, lookup, file
 	// reference with the key lookup, if there is one.
 	ts, foundPath, resolvedPkg, err := findType(filePath, pkg, name)
 	if err != nil {
-		if ref, ok := prog.References[keyPrefix(context, top)+lookup]; ok {
+		if ref, ok := prog.references[keyPrefix(context, top)+lookup]; ok {
 			return &ref, shape, nil
 		}
 		return nil, shape, err
@@ -539,7 +541,7 @@ func getReference(prog *Program, context string, top, isEmbed bool, lookup, file
 	// import path and not from lookup. Two files can give one package
 	// different names, and two packages can have the same base name.
 	if key, stored := referenceLookup(prog, context, top, pkg, name); stored {
-		ref := prog.References[key]
+		ref := prog.references[key]
 		return &ref, shape, nil
 	}
 
@@ -646,14 +648,14 @@ func getReference(prog *Program, context string, top, isEmbed bool, lookup, file
 	}
 
 	ref.Lookup, _ = referenceLookup(prog, context, top, pkg, name)
-	prog.References[ref.Lookup] = ref
+	prog.references[ref.Lookup] = ref
 	var (
 		nested       []nestedEmbed
 		nestedTagged []*ast.Field
 	)
 
 	// Scan all fields of f if it refers to a struct. Do this after storing the
-	// reference in prog.References to prevent cyclic lookup issues.
+	// reference in prog.references to prevent cyclic lookup issues.
 	for _, f := range st.Fields.List {
 		if f.Comment != nil && ref.Context != ctxPath {
 			if hasTag(f.Comment.Text(), paramOmitDoc) {
@@ -721,7 +723,7 @@ func getReference(prog *Program, context string, top, isEmbed bool, lookup, file
 
 	mergeEmbeds(prog, &ref, st.Fields.List, nested, tagName)
 
-	prog.References[ref.Lookup] = ref
+	prog.references[ref.Lookup] = ref
 
 	return &ref, shape, nil
 }
@@ -739,7 +741,7 @@ func location(context string) string {
 	return "body"
 }
 
-// keyPrefix gives the prefix of the prog.References key of a Reference. Only
+// keyPrefix gives the prefix of the prog.references key of a Reference. Only
 // the struct that a path, query or form Directive names has one: it is never a
 // Definition. The key of any other Reference is its Definition name.
 func keyPrefix(context string, top bool) string {
@@ -749,7 +751,7 @@ func keyPrefix(context string, top bool) string {
 	return ""
 }
 
-// referenceLookup gives the prog.References key for the type name in the
+// referenceLookup gives the prog.references key for the type name in the
 // package at importPath, used in the Location of context, and reports whether
 // that key holds it already. Two References with the same base name, from two
 // packages or two Locations, get "report.Nested" and "report.Nested2".
@@ -757,7 +759,7 @@ func referenceLookup(prog *Program, context string, top bool, importPath, name s
 	base := keyPrefix(context, top) + path.Base(importPath) + "." + name
 	lookup = base
 	for i := 2; ; i++ {
-		ref, ok := prog.References[lookup]
+		ref, ok := prog.references[lookup]
 		if !ok {
 			return lookup, false
 		}
@@ -785,7 +787,7 @@ func applyFieldWhitelists(prog *Program, name, tagName string, ref *Reference) e
 			if lookupStruct+f.Name != p.Reference {
 				continue
 			}
-			reference, ok := prog.References[p.Reference]
+			reference, ok := prog.references[p.Reference]
 			if !ok {
 				return fmt.Errorf("could not get referenced struct %s", p.Reference)
 			}
@@ -836,7 +838,7 @@ func mergeEmbeds(prog *Program, ref *Reference, fields []*ast.Field, nested []ne
 	prog.jsonKeys[ref.Lookup] = keys
 
 	for _, n := range nested {
-		embedded := prog.References[n.lookup]
+		embedded := prog.references[n.lookup]
 		ref.Fields = append(ref.Fields, embedded.Fields...)
 
 		if embedded.Schema == nil {
@@ -1095,7 +1097,7 @@ func resolveType(prog *Program, context string, isEmbed bool, typ *ast.Ident, fi
 		return nil
 	}
 
-	// This sets prog.References
+	// This sets prog.references
 	lookup := pkg + "." + typ.Name
 	_, err := GetReference(prog, context, isEmbed, lookup, filePath)
 	return err

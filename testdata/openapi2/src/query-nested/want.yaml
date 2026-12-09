@@ -22,12 +22,6 @@ paths:
           schema:
             $ref: '#/definitions/query-nested.resp'
 definitions:
-  query-nested.inner:
-    title: inner
-    type: object
-    properties:
-      a:
-        type: string
   query-nested.inner2:
     title: inner
     type: object

@@ -90,8 +90,6 @@ func TestOpenAPI2(t *testing.T) {
 
 			if len(wantJSON) > 1 {
 				prog.Config.Output = openapi2.WriteJSONIndent
-				prog.Endpoints = nil
-				prog.References = make(map[string]docparse.Reference)
 				outBuf := bytes.NewBuffer(nil)
 				err = docparse.FindComments(outBuf, prog)
 				if err != nil {

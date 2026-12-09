@@ -229,7 +229,7 @@ var mainTpl = template.Must(template.New("mainTpl").Funcs(funcMap).Parse(`
 	{{end}}
 
 	<h2>Models</h2>
-	{{range $k, $v := .References}}
+	{{range $k, $v := .Definitions}}
 		<h3 id="{{$k}}">
 			{{$k}}
 			<a class="permalink" href="#{{$k}}">§</a>
@@ -302,13 +302,10 @@ func WriteHTML(w io.Writer, prog *docparse.Program) error {
 func ServeHTML(addr string) func(io.Writer, *docparse.Program) error {
 	return func(_ io.Writer, prog *docparse.Program) error {
 		http.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
-			// Rescan, but first clear some fields so we don't end up with
-			// duplicate data.
+			// Rescan without writing the output.
 			prog.Config.Output = func(io.Writer, *docparse.Program) error {
 				return nil
 			}
-			prog.Endpoints = nil
-			prog.References = make(map[string]docparse.Reference)
 
 			err := docparse.FindComments(os.Stdout, prog)
 			if err != nil {

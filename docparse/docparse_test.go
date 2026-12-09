@@ -572,7 +572,7 @@ func TestGetReference(t *testing.T) {
 // the embed before checking the tag. The fix is to honor json:"-" in
 // that pass too. We also verify the embed is absent from the resulting
 // Reference.Fields and the referenced external type is not pulled into
-// prog.References.
+// prog.references.
 func TestGetReference_EmbedJSONDash(t *testing.T) {
 	prog := NewProgram(false)
 	prog.Config.StructTag = "json"
@@ -594,7 +594,7 @@ func TestGetReference_EmbedJSONDash(t *testing.T) {
 		t.Errorf("fields: got %v, want %v", names, wantFields)
 	}
 
-	if _, ok := prog.References["mail.Address"]; ok {
+	if _, ok := prog.references["mail.Address"]; ok {
 		t.Errorf("mail.Address was resolved despite json:\"-\" on embed")
 	}
 }
@@ -679,11 +679,11 @@ func TestGetReferencePackageCollision(t *testing.T) {
 		t.Errorf("second fields = %v, want %v", got, want)
 	}
 
-	if stored, ok := prog.References[first.Lookup]; !ok || stored.Package != "repa/report" {
-		t.Errorf("prog.References[%q] = %+v, want Package %q", first.Lookup, stored, "repa/report")
+	if stored, ok := prog.references[first.Lookup]; !ok || stored.Package != "repa/report" {
+		t.Errorf("prog.references[%q] = %+v, want Package %q", first.Lookup, stored, "repa/report")
 	}
-	if stored, ok := prog.References[second.Lookup]; !ok || stored.Package != "repb/report" {
-		t.Errorf("prog.References[%q] = %+v, want Package %q", second.Lookup, stored, "repb/report")
+	if stored, ok := prog.references[second.Lookup]; !ok || stored.Package != "repb/report" {
+		t.Errorf("prog.references[%q] = %+v, want Package %q", second.Lookup, stored, "repb/report")
 	}
 
 	// A second call with the lookup of the first call must give the type of
@@ -762,9 +762,9 @@ func TestParseCommentPathStoredKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := out[0].Request.Path.Reference
-	if got != "path:report.Nested2" || prog.References[got].Package != "repb/report" {
+	if got != "path:report.Nested2" || prog.references[got].Package != "repb/report" {
 		t.Errorf("Path.Reference = %q in %q, want %q in %q",
-			got, prog.References[got].Package, "path:report.Nested2", "repb/report")
+			got, prog.references[got].Package, "path:report.Nested2", "repb/report")
 	}
 }
 

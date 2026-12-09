@@ -230,9 +230,7 @@ func write(outFormat string, w io.Writer, prog *docparse.Program) error {
 
 		// Add path params.
 		if e.Request.Path != nil {
-			// TODO: Don't access prog.References directly. This probably
-			// shouldn't be there anyway.
-			ref := prog.References[e.Request.Path.Reference]
+			ref, _ := prog.Reference(e.Request.Path.Reference)
 
 			for name, p := range ref.Schema.Properties {
 				if p.OmitDoc {
@@ -252,9 +250,7 @@ func write(outFormat string, w io.Writer, prog *docparse.Program) error {
 
 		// Add query params.
 		if e.Request.Query != nil {
-			// TODO: Don't access prog.References directly. This probably
-			// shouldn't be there anyway.
-			ref := prog.References[e.Request.Query.Reference]
+			ref, _ := prog.Reference(e.Request.Query.Reference)
 
 			for _, f := range ref.Fields {
 				// TODO: this should be done in docparse.
@@ -309,9 +305,7 @@ func write(outFormat string, w io.Writer, prog *docparse.Program) error {
 
 		// Add form params,
 		if e.Request.Form != nil {
-			// TODO: Don't access prog.References directly. This probably
-			// shouldn't be there anyway.
-			ref := prog.References[e.Request.Form.Reference]
+			ref, _ := prog.Reference(e.Request.Form.Reference)
 
 			for _, f := range ref.Fields {
 				// TODO: this should be done in docparse
@@ -447,7 +441,7 @@ func write(outFormat string, w io.Writer, prog *docparse.Program) error {
 	}
 
 	// Add definitions.
-	for k, v := range prog.References {
+	for k, v := range prog.Definitions() {
 		if v.Schema == nil {
 			return fmt.Errorf("schema is nil for %q", k)
 		}

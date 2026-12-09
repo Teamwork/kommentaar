@@ -21,8 +21,8 @@ func TestExampleDir(t *testing.T) {
 		if len(p.Endpoints) < 2 {
 			t.Errorf("len(p.Endpoints) == %v", len(p.Endpoints))
 		}
-		if len(p.References) < 2 {
-			t.Errorf("len(p.References) == %v", len(p.References))
+		if len(p.references) < 2 {
+			t.Errorf("len(p.references) == %v", len(p.references))
 		}
 
 		return nil
