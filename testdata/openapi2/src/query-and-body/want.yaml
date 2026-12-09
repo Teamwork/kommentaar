@@ -1,0 +1,31 @@
+swagger: "2.0"
+info:
+  title: x
+  version: x
+consumes:
+  - application/json
+produces:
+  - application/json
+paths:
+  /path:
+    get:
+      operationId: GET_path
+      produces:
+        - application/json
+      parameters:
+        - name: qname
+          in: query
+          type: string
+      responses:
+        200:
+          description: 200 OK
+          schema:
+            $ref: '#/definitions/query-and-body.filter'
+definitions:
+  query-and-body.filter:
+    title: filter
+    description: filter docs.
+    type: object
+    properties:
+      name:
+        type: string
