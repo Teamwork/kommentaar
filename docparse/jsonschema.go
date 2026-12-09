@@ -323,33 +323,30 @@ func fieldToSchema(
 		return &p, nil
 	}
 
+	dbg("fieldToSchema: %v", f.Names)
+	return typeToSchema(prog, tagName, ref, f.Type, generics, &p)
+}
+
+// typeToSchema fills p with the schema of the type x, which is written in the
+// file and package of ref. p can hold what the tags of a field set already.
+func typeToSchema(
+	prog *Program,
+	tagName string,
+	ref Reference,
+	x ast.Expr,
+	generics map[string]string,
+	p *Schema,
+) (*Schema, error) {
 	pkg := ref.Package
 	var name *ast.Ident
 
-	dbg("fieldToSchema: %v", f.Names)
-
-	sw := f.Type
+	sw := x
 start:
 	switch typ := sw.(type) {
 
-	// Interface, only useful for its description.
+	// An interface literal. A named interface type is a Reference.
 	case *ast.InterfaceType:
-		if len(f.Names) == 0 {
-			return nil, fmt.Errorf("field has no Names: %#v", f)
-		}
-
-		field := f.Names[0].Obj.Decl.(*ast.Field)
-		switch typ := field.Type.(type) {
-		case *ast.SelectorExpr:
-			pkgSel, ok := typ.X.(*ast.Ident)
-			if !ok {
-				return nil, fmt.Errorf("typ.X is not ast.Ident: %#v", typ.X)
-			}
-			pkg = pkgSel.Name
-			name = typ.Sel
-		case *ast.Ident:
-			name = typ
-		}
+		return p, nil
 
 	// Pointer type; we don't really care about this for now, so just read over
 	// it.
@@ -387,7 +384,7 @@ start:
 				typ = &ast.Ident{Name: resolvedName}
 			}
 		}
-		if err := fillEnumVariations(prog, &p, ref.File, pkg, typ.Name); err != nil {
+		if err := fillEnumVariations(prog, p, ref.File, pkg, typ.Name); err != nil {
 			return nil, err
 		}
 		if mappedType == "" {
@@ -396,7 +393,7 @@ start:
 			if err != nil {
 				return nil, fmt.Errorf("cannot get canonical type: %v", err)
 			}
-			if canon != nil {
+			if canon != nil && !isInterface(canon) {
 				sw = canon
 				goto start
 			}
@@ -408,7 +405,7 @@ start:
 
 		// e.g. string, int64, etc.: don't need to look up.
 		if isPrimitive(p.Type) {
-			return &p, nil
+			return p, nil
 		}
 
 		p.Type = ""
@@ -442,8 +439,8 @@ start:
 		name = typ.Sel
 
 		// Try map-types with the short package alias first.
-		if applyMapType(prog, &p, pkg+"."+name.Name) {
-			return &p, nil
+		if applyMapType(prog, p, pkg+"."+name.Name) {
+			return p, nil
 		}
 
 		// Only check for canonicalType if this isn't mapped.
@@ -451,11 +448,11 @@ start:
 		if err != nil {
 			return nil, fmt.Errorf("cannot get canonical type: %v", err)
 		}
-		if canon != nil {
+		if canon != nil && !isInterface(canon) {
 			// Resolve enum variations before goto start: after re-entry the
 			// type name becomes the canonical primitive (e.g. "string") and
 			// getEnumVariations would look for the wrong type.
-			if err := fillEnumVariations(prog, &p, ref.File, pkg, name.Name); err != nil {
+			if err := fillEnumVariations(prog, p, ref.File, pkg, name.Name); err != nil {
 				return nil, err
 			}
 			sw = canon
@@ -476,38 +473,38 @@ start:
 		// Retry map-types with the resolved full import path so
 		// fully-qualified config keys (e.g.
 		// `github.com/foo/bar/view.Date`) also match selector references.
-		if applyMapType(prog, &p, importPath+"."+name.Name) {
-			return &p, nil
+		if applyMapType(prog, p, importPath+"."+name.Name) {
+			return p, nil
 		}
 
 		if resolvType, ok := ts.Type.(*ast.ArrayType); ok {
 			isEnum := p.Type == "enum"
 			p.Type = "array"
-			if err = resolveArray(prog, tagName, ref, pkg, &p, resolvType.Elt, isEnum, generics); err != nil {
+			if err = resolveArray(prog, tagName, ref, pkg, p, resolvType.Elt, isEnum, generics); err != nil {
 				return nil, err
 			}
 
-			return &p, nil
+			return p, nil
 		}
 
 	// Maps
 	case *ast.MapType:
-		if err := resolveMap(prog, tagName, ref, pkg, &p, typ, generics); err != nil {
+		if err := resolveMap(prog, tagName, ref, pkg, p, typ, generics); err != nil {
 			return nil, err
 		}
-		return &p, nil
+		return p, nil
 
 	// Array and slices.
 	case *ast.ArrayType:
 		isEnum := p.Type == "enum"
 		p.Type = "array"
 
-		err := resolveArray(prog, tagName, ref, pkg, &p, typ.Elt, isEnum, generics)
+		err := resolveArray(prog, tagName, ref, pkg, p, typ.Elt, isEnum, generics)
 		if err != nil {
 			return nil, err
 		}
 
-		return &p, nil
+		return p, nil
 
 	// Generic types
 	case *ast.IndexExpr:
@@ -515,38 +512,38 @@ start:
 		if err != nil {
 			return nil, err
 		}
-		if mapped, err := genericMapTypeLookup(prog, &p, genericsPkg, genericsIdent.Name, ref, typ.Index); err != nil {
+		if mapped, err := genericMapTypeLookup(prog, p, genericsPkg, genericsIdent.Name, ref, typ.Index); err != nil {
 			return nil, err
 		} else if mapped {
-			return &p, nil
+			return p, nil
 		}
-		if err := fillGenericsSchema(prog, &p, tagName, ref, genericsPkg, genericsIdent, generics, typ.Index); err != nil {
+		if err := fillGenericsSchema(prog, p, tagName, ref, genericsPkg, genericsIdent, generics, typ.Index); err != nil {
 			return nil, fmt.Errorf("generic fieldToSchema: %v", err)
 		}
-		return &p, nil
+		return p, nil
 
 	case *ast.IndexListExpr:
 		genericsIdent, genericsPkg, err := extractGenericIdent(typ.X, ref.Package)
 		if err != nil {
 			return nil, err
 		}
-		if mapped, err := genericMapTypeLookup(prog, &p, genericsPkg, genericsIdent.Name, ref, typ.Indices...); err != nil {
+		if mapped, err := genericMapTypeLookup(prog, p, genericsPkg, genericsIdent.Name, ref, typ.Indices...); err != nil {
 			return nil, err
 		} else if mapped {
-			return &p, nil
+			return p, nil
 		}
-		err = fillGenericsSchema(prog, &p, tagName, ref, genericsPkg, genericsIdent, generics, typ.Indices...)
+		err = fillGenericsSchema(prog, p, tagName, ref, genericsPkg, genericsIdent, generics, typ.Indices...)
 		if err != nil {
 			return nil, fmt.Errorf("generic fieldToSchema: %v", err)
 		}
-		return &p, nil
+		return p, nil
 
 	default:
 		return nil, fmt.Errorf("fieldToSchema: unknown type: %T", typ)
 	}
 
 	if name == nil {
-		return &p, nil
+		return p, nil
 	}
 
 	// Check if the type resolves to a Go primitive.
@@ -558,7 +555,7 @@ start:
 	if t != "" {
 		p.Type = t
 		if isPrimitive(p.Type) {
-			return &p, nil
+			return p, nil
 		}
 	}
 
@@ -570,7 +567,7 @@ start:
 	p.Description = "" // SwaggerHub will complain if both Description and $ref are set.
 	p.Reference = nref.Lookup
 
-	return &p, nil
+	return p, nil
 }
 
 // applyMapType checks if key has a map-types entry and, if so, writes the
@@ -1176,4 +1173,9 @@ func readAndUnmarshalSchemaFile(path string, target interface{}) error {
 		return fmt.Errorf("unmarshal schema: %q: %v", path, err)
 	}
 	return nil
+}
+
+func isInterface(x ast.Expr) bool {
+	_, ok := x.(*ast.InterfaceType)
+	return ok
 }
