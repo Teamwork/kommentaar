@@ -73,6 +73,31 @@ components:
       type: object
       required:
         - currency
+        - rates
+        - page
       properties:
         currency:
           $ref: '#/components/schemas/infer-required.Currency'
+        page:
+          type: object
+          required:
+            - items
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/infer-required.Currency'
+            next:
+              type: string
+        rates:
+          description: 'Rates is an anonymous struct: inference applies to its fields too.'
+          type: object
+          required:
+            - base
+          properties:
+            base:
+              type: string
+            ratio:
+              type: string
+            spot:
+              type: string

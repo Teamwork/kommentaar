@@ -92,15 +92,8 @@ func structToSchema(prog *Program, name, tagName string, ref Reference) (*Schema
 			return nil, fmt.Errorf("cannot parse %v: %v", ref.Lookup, err)
 		}
 
-		if isTagRequired(p.KindField) {
+		if isRequired(prog, ref, p.KindField, tagName) {
 			schema.Required = append(schema.Required, name)
-		}
-
-		if !sliceutil.Contains([]string{"path", "query", "form"}, ref.Context) {
-			if prog.Config.InferRequired && isInferredRequired(p.KindField, tagName) &&
-				!sliceutil.Contains(schema.Required, name) {
-				schema.Required = append(schema.Required, name)
-			}
 		}
 
 		if prop == nil {
@@ -148,6 +141,16 @@ func fieldDoc(f *ast.Field) string {
 		return f.Comment.Text()
 	}
 	return ""
+}
+
+// isRequired reports whether the field f of an object that ref uses is required:
+// by its {required} tag, or by Config.InferRequired outside a path, query or
+// form Location.
+func isRequired(prog *Program, ref Reference, f *ast.Field, tagName string) bool {
+	if isTagRequired(f) {
+		return true
+	}
+	return !isParam(ref.Context) && prog.Config.InferRequired && isInferredRequired(f, tagName)
 }
 
 func isTagRequired(f *ast.Field) bool {
@@ -417,11 +420,14 @@ start:
 		p.Properties = map[string]*Schema{}
 		for _, f := range typ.Fields.List {
 			propName := goutil.TagName(f, tagName)
+			if propName == "-" {
+				continue
+			}
 			prop, err := fieldToSchema(prog, propName, tagName, ref, f, generics)
 			if err != nil {
 				return nil, fmt.Errorf("anon struct: %v", err)
 			}
-			if isTagRequired(f) {
+			if isRequired(prog, ref, f, tagName) {
 				p.Required = append(p.Required, propName)
 			}
 
@@ -697,11 +703,14 @@ func fillGenericsSchema(
 
 	for _, field := range genericsStruct.Fields.List {
 		fieldName := goutil.TagName(field, tagName)
+		if fieldName == "-" {
+			continue
+		}
 		schema, err := fieldToSchema(prog, fieldName, tagName, genericRef, field, generics)
 		if err != nil {
 			return fmt.Errorf("generic fieldToSchema: %v", err)
 		}
-		if isTagRequired(field) {
+		if isRequired(prog, genericRef, field, tagName) {
 			p.Required = append(p.Required, fieldName)
 		}
 		p.Properties[fieldName] = schema
