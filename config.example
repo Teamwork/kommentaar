@@ -84,6 +84,16 @@ default-response-ct application/json
 # be exposed in the user-facing documentation.
 #
 # The map target must be a Go built-in type (string, int64, etc.)
+#
+# Flags after the type apply to every field of the mapped type:
+#
+#   optional   infer-required does not mark the field as required.
+#   nullable   the field may be JSON null; the same as the {nullable} tag.
+#
+# A {required} tag on the field still makes it required. For example, a wrapper
+# that tells an explicit null from an omitted field:
+#
+#   payload.NullableInt64 int64 optional nullable
 map-types
 	# Standard library
 	sql.NullBool    bool

@@ -309,6 +309,9 @@ Supported parameters:
 - `field-whitelist: field_one field_two` - whitelist certain fields to be included in the struct's parameters
 - Any [format from JSON schema][json-schema-format].
 
+A `map-types` entry in the configuration can give `optional` and `nullable` to
+every field of a type; see `config.example`.
+
 ### Choosing between `oneof` and `anyof`
 
 These are the JSON Schema keywords of the same name, and they differ only when
