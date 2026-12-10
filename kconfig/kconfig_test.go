@@ -35,6 +35,45 @@ func TestLoad(t *testing.T) {
 	}
 }
 
+func TestParseMapFormats(t *testing.T) {
+	tests := []struct {
+		name    string
+		in      string
+		want    map[string]string
+		wantErr string
+	}{
+		{
+			name: "blocks merge and the last declaration wins",
+			in:   "map-format\n\ta.T date\n\tb.T date\nmap-format\n\tb.T date-time\n",
+			want: map[string]string{"a.T": "date", "b.T": "date-time"},
+		},
+		{
+			name:    "uneven",
+			in:      "map-format\n\ta.T\n",
+			wantErr: "map-format: uneven number of arguments: 1",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f, clean := test.TempFile(t, tt.in)
+			defer clean()
+
+			prog := docparse.NewProgram(false)
+			err := Load(prog, f)
+			if !test.ErrorContains(err, tt.wantErr) {
+				t.Fatalf("wrong error\nout:  %v\nwant: %v", err, tt.wantErr)
+			}
+			if tt.wantErr != "" {
+				return
+			}
+			if !reflect.DeepEqual(prog.Config.MapFormats, tt.want) {
+				t.Errorf("MapFormats = %v, want %v", prog.Config.MapFormats, tt.want)
+			}
+		})
+	}
+}
+
 func TestParseMapTypes(t *testing.T) {
 	tests := []struct {
 		name      string
