@@ -18,6 +18,10 @@ type OptionalString struct {
 	Value string
 }
 
+type NullableDay struct {
+	Value string
+}
+
 type PlainString struct {
 	Value string
 }
@@ -32,6 +36,9 @@ type a struct {
 	Counts  []NullableInt   `json:"counts"`
 	Pointer *NullableString `json:"pointer"`
 	Other   other.Nullable  `json:"other"`
+	// Tagged by doc tags. {optional} {nullable}
+	Tagged PlainString `json:"tagged"`
+	Day    NullableDay `json:"day"`
 }
 
 // POST /path

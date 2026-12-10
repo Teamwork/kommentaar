@@ -37,6 +37,10 @@ components:
           items:
             type: integer
             nullable: true
+        day:
+          type: string
+          format: date
+          nullable: true
         name:
           type: string
           nullable: true
@@ -52,5 +56,9 @@ components:
         plain:
           type: string
         pointer:
+          type: string
+          nullable: true
+        tagged:
+          description: Tagged by doc tags.
           type: string
           nullable: true

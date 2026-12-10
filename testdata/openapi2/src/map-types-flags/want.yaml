@@ -42,6 +42,10 @@ definitions:
         items:
           type: integer
           x-nullable: true
+      day:
+        type: string
+        format: date
+        x-nullable: true
       name:
         type: string
         x-nullable: true
@@ -57,5 +61,9 @@ definitions:
       plain:
         type: string
       pointer:
+        type: string
+        x-nullable: true
+      tagged:
+        description: Tagged by doc tags.
         type: string
         x-nullable: true
