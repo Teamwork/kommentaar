@@ -48,6 +48,10 @@ func Load(prog *docparse.Program, file string) error {
 			prog.Config.DefaultResponse[code] = *resp
 			return nil
 		},
+
+		"MapTypes": func(line []string) error {
+			return parseMapTypes(&prog.Config, line)
+		},
 	})
 	if err != nil {
 		return fmt.Errorf("could not load config: %v", err)
@@ -69,6 +73,36 @@ func Load(prog *docparse.Program, file string) error {
 		prog.Config.StructTag = "json"
 	}
 
+	return nil
+}
+
+// parseMapTypes reads map-types entries of the form "key type [flag...]". The
+// entries of a block arrive as one line, so a word is a flag only when it is
+// one of the known flags.
+func parseMapTypes(c *docparse.Config, words []string) error {
+	if c.MapTypes == nil {
+		c.MapTypes = make(map[string]string)
+	}
+	if c.MapTypeFlags == nil {
+		c.MapTypeFlags = make(map[string]docparse.MapTypeFlags)
+	}
+	for i := 0; i < len(words); {
+		if i+1 >= len(words) {
+			return fmt.Errorf("map-types: %q has no type", words[i])
+		}
+		key := words[i]
+		c.MapTypes[key] = words[i+1]
+		i += 2
+
+		var flags docparse.MapTypeFlags
+		for ; i < len(words) && (words[i] == "optional" || words[i] == "nullable"); i++ {
+			flags.Optional = flags.Optional || words[i] == "optional"
+			flags.Nullable = flags.Nullable || words[i] == "nullable"
+		}
+		if flags != (docparse.MapTypeFlags{}) {
+			c.MapTypeFlags[key] = flags
+		}
+	}
 	return nil
 }
 

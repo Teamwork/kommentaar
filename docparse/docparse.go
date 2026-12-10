@@ -53,6 +53,7 @@ type Config struct {
 	Basepath          string
 	StructTag         string
 	MapTypes          map[string]string
+	MapTypeFlags      map[string]MapTypeFlags
 	MapFormats        map[string]string
 
 	// InferRequired marks response/body struct fields as required when the
@@ -61,6 +62,15 @@ type Config struct {
 	// query, and form parameters are unaffected (they have their own
 	// required handling).
 	InferRequired bool
+}
+
+// MapTypeFlags are the flags that a map-types entry can give after its type.
+type MapTypeFlags struct {
+	// Optional stops Config.InferRequired from marking a field of the type
+	// as required.
+	Optional bool
+	// Nullable marks a field of the type as nullable.
+	Nullable bool
 }
 
 // DefaultResponse references.
@@ -82,6 +92,7 @@ func NewProgram(dbg bool) *Program {
 			DefaultRequestCt:  "application/json",
 			DefaultResponseCt: "application/json",
 			MapTypes:          make(map[string]string),
+			MapTypeFlags:      make(map[string]MapTypeFlags),
 			MapFormats:        make(map[string]string),
 
 			// Override from commandline.
