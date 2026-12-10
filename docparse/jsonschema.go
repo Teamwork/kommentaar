@@ -152,7 +152,7 @@ func isRequired(prog *Program, ref Reference, f *ast.Field, prop *Schema, tagNam
 	if isTagRequired(f) {
 		return true
 	}
-	if prop != nil && prop.Optional {
+	if prop.Optional {
 		return false
 	}
 	return !isParam(ref.Context) && prog.Config.InferRequired && isInferredRequired(f, tagName)
@@ -368,16 +368,12 @@ start:
 	// Simple identifiers such as "string", "int", "MyType", etc.
 	case *ast.Ident:
 
-		mappedType, mappedFormat := MapType(prog, pkg+"."+typ.Name)
-		if mappedType != "" {
-			p.Type = JSONSchemaType(mappedType)
-			applyMapTypeFlags(prog, p, pkg+"."+typ.Name)
-		}
+		mapped := applyMapType(prog, p, pkg+"."+typ.Name)
 		if generics != nil && generics[typ.Name] != "" {
 			resolvedName := generics[typ.Name]
 			if primitiveType := JSONSchemaType(resolvedName); isPrimitive(primitiveType) {
 				// Primitive type arg (e.g. string, int): set directly.
-				mappedType = "generics"
+				mapped = true
 				p.Type = primitiveType
 			} else if dotIdx := strings.LastIndex(resolvedName, "."); dotIdx >= 0 {
 				// Cross-package type arg stored as "fullPkgPath.TypeName":
@@ -399,7 +395,7 @@ start:
 		if err := fillEnumVariations(prog, p, ref.File, pkg, typ.Name); err != nil {
 			return nil, err
 		}
-		if mappedType == "" {
+		if !mapped {
 			// Only check for canonicalType if this isn't mapped.
 			canon, err := canonicalType(prog, ref.File, pkg, typ)
 			if err != nil {
@@ -410,9 +406,6 @@ start:
 				goto start
 			}
 			p.Type = JSONSchemaType(typ.Name)
-		}
-		if mappedFormat != "" {
-			p.Format = mappedFormat
 		}
 
 		// e.g. string, int64, etc.: don't need to look up.
