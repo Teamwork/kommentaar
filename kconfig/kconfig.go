@@ -84,6 +84,9 @@ func Load(prog *docparse.Program, file string) error {
 // entries of a block arrive as one line, so a word is a flag only when it is
 // one of the known flags.
 func parseMapTypes(c *docparse.Config, words []string) error {
+	if len(words) == 0 {
+		return fmt.Errorf("map-types: no entries")
+	}
 	if c.MapTypes == nil {
 		c.MapTypes = make(map[string]string)
 	}
@@ -115,9 +118,12 @@ func parseMapTypes(c *docparse.Config, words []string) error {
 	return nil
 }
 
-// parseMapFormats reads map-format entries of the form "key format", adding
-// them to the entries of earlier blocks.
+// parseMapFormats adds the "key format" entries of a map-format block to those
+// of earlier blocks.
 func parseMapFormats(c *docparse.Config, words []string) error {
+	if len(words) == 0 {
+		return fmt.Errorf("map-format: no entries")
+	}
 	if len(words)%2 != 0 {
 		return fmt.Errorf("map-format: uneven number of arguments: %d", len(words))
 	}

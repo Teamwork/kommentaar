@@ -48,6 +48,16 @@ func TestParseMapFormats(t *testing.T) {
 			want: map[string]string{"a.T": "date", "b.T": "date-time"},
 		},
 		{
+			name: "a key repeated in one block",
+			in:   "map-format\n\tb.T date\n\tb.T date-time\n",
+			want: map[string]string{"b.T": "date-time"},
+		},
+		{
+			name:    "empty block",
+			in:      "map-format\n",
+			wantErr: "map-format: no entries",
+		},
+		{
 			name:    "uneven",
 			in:      "map-format\n\ta.T\n",
 			wantErr: "map-format: uneven number of arguments: 1",
@@ -105,6 +115,17 @@ func TestParseMapTypes(t *testing.T) {
 			in:        "a.Int int64 optional nullable\nmap-types\n\ta.Int string",
 			wantTypes: map[string]string{"a.Int": "string"},
 			wantFlags: map[string]docparse.MapTypeFlags{},
+		},
+		{
+			name:      "a later declaration's flags replace the earlier ones",
+			in:        "a.Int int64 optional\n\ta.Int int64 nullable",
+			wantTypes: map[string]string{"a.Int": "int64"},
+			wantFlags: map[string]docparse.MapTypeFlags{"a.Int": {Nullable: true}},
+		},
+		{
+			name:    "empty block",
+			in:      "",
+			wantErr: "map-types: no entries",
 		},
 		{
 			name:    "unknown flag",
