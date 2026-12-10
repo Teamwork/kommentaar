@@ -1,0 +1,69 @@
+swagger: "2.0"
+info:
+  title: x
+  version: x
+consumes:
+  - application/json
+produces:
+  - application/json
+paths:
+  /path:
+    post:
+      operationId: POST_path
+      consumes:
+        - application/json
+      produces:
+        - application/json
+      parameters:
+        - name: map-types-flags.a
+          in: body
+          required: true
+          schema:
+            $ref: '#/definitions/map-types-flags.a'
+      responses:
+        200:
+          description: 200 OK
+          schema:
+            $ref: '#/definitions/map-types-flags.a'
+definitions:
+  map-types-flags.a:
+    title: a
+    type: object
+    required:
+      - pinned
+      - plain
+      - counts
+    properties:
+      count:
+        type: integer
+        x-nullable: true
+      counts:
+        type: array
+        items:
+          type: integer
+          x-nullable: true
+      day:
+        type: string
+        format: date
+        x-nullable: true
+      name:
+        type: string
+        x-nullable: true
+      opt:
+        type: string
+      other:
+        type: integer
+        x-nullable: true
+      pinned:
+        description: Pinned by a doc tag.
+        type: integer
+        x-nullable: true
+      plain:
+        type: string
+      pointer:
+        type: string
+        x-nullable: true
+      tagged:
+        description: Tagged by doc tags.
+        type: string
+        x-nullable: true

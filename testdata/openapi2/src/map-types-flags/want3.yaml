@@ -1,0 +1,64 @@
+openapi: 3.0.3
+info:
+  title: x
+  version: x
+paths:
+  /path:
+    post:
+      operationId: POST_path
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/map-types-flags.a'
+      responses:
+        "200":
+          description: 200 OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/map-types-flags.a'
+components:
+  schemas:
+    map-types-flags.a:
+      title: a
+      type: object
+      required:
+        - pinned
+        - plain
+        - counts
+      properties:
+        count:
+          type: integer
+          nullable: true
+        counts:
+          type: array
+          items:
+            type: integer
+            nullable: true
+        day:
+          type: string
+          format: date
+          nullable: true
+        name:
+          type: string
+          nullable: true
+        opt:
+          type: string
+        other:
+          type: integer
+          nullable: true
+        pinned:
+          description: Pinned by a doc tag.
+          type: integer
+          nullable: true
+        plain:
+          type: string
+        pointer:
+          type: string
+          nullable: true
+        tagged:
+          description: Tagged by doc tags.
+          type: string
+          nullable: true

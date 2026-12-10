@@ -60,6 +60,7 @@ type Schema struct {
 	AnyOf []*Schema `json:"anyOf,omitempty" yaml:"anyOf,omitempty"`
 
 	OmitDoc      bool   `json:"-" yaml:"-"` // {omitdoc}
+	Optional     bool   `json:"-" yaml:"-"` // optional flag of a map-types entry
 	CustomSchema string `json:"-" yaml:"-"` // {schema: path}
 }
 
@@ -92,14 +93,14 @@ func structToSchema(prog *Program, name, tagName string, ref Reference) (*Schema
 			return nil, fmt.Errorf("cannot parse %v: %v", ref.Lookup, err)
 		}
 
-		if isRequired(prog, ref, p.KindField, tagName) {
-			schema.Required = append(schema.Required, name)
-		}
-
 		if prop == nil {
 			return nil, fmt.Errorf(
 				"structToSchema: prop is nil for field %#v in %#v",
 				name, ref.Lookup)
+		}
+
+		if isRequired(prog, ref, p.KindField, prop, tagName) {
+			schema.Required = append(schema.Required, name)
 		}
 
 		schema.Properties[name] = prop
@@ -145,10 +146,14 @@ func fieldDoc(f *ast.Field) string {
 
 // isRequired reports whether the field f of an object that ref uses is required:
 // by its {required} tag, or by Config.InferRequired outside a path, query or
-// form Location.
-func isRequired(prog *Program, ref Reference, f *ast.Field, tagName string) bool {
+// form Location. prop is the schema of f; a map-types entry can mark it
+// Optional, which stops the inference.
+func isRequired(prog *Program, ref Reference, f *ast.Field, prop *Schema, tagName string) bool {
 	if isTagRequired(f) {
 		return true
+	}
+	if prop.Optional {
+		return false
 	}
 	return !isParam(ref.Context) && prog.Config.InferRequired && isInferredRequired(f, tagName)
 }
@@ -363,15 +368,12 @@ start:
 	// Simple identifiers such as "string", "int", "MyType", etc.
 	case *ast.Ident:
 
-		mappedType, mappedFormat := MapType(prog, pkg+"."+typ.Name)
-		if mappedType != "" {
-			p.Type = JSONSchemaType(mappedType)
-		}
+		mapped := applyMapType(prog, p, pkg+"."+typ.Name)
 		if generics != nil && generics[typ.Name] != "" {
 			resolvedName := generics[typ.Name]
 			if primitiveType := JSONSchemaType(resolvedName); isPrimitive(primitiveType) {
 				// Primitive type arg (e.g. string, int): set directly.
-				mappedType = "generics"
+				mapped = true
 				p.Type = primitiveType
 			} else if dotIdx := strings.LastIndex(resolvedName, "."); dotIdx >= 0 {
 				// Cross-package type arg stored as "fullPkgPath.TypeName":
@@ -393,7 +395,7 @@ start:
 		if err := fillEnumVariations(prog, p, ref.File, pkg, typ.Name); err != nil {
 			return nil, err
 		}
-		if mappedType == "" {
+		if !mapped {
 			// Only check for canonicalType if this isn't mapped.
 			canon, err := canonicalType(prog, ref.File, pkg, typ)
 			if err != nil {
@@ -404,9 +406,6 @@ start:
 				goto start
 			}
 			p.Type = JSONSchemaType(typ.Name)
-		}
-		if mappedFormat != "" {
-			p.Format = mappedFormat
 		}
 
 		// e.g. string, int64, etc.: don't need to look up.
@@ -568,7 +567,8 @@ start:
 }
 
 // applyMapType checks if key has a map-types entry and, if so, writes the
-// mapped type and optional format into p. Returns true when a mapping was found.
+// mapped type, optional format and flags into p. Returns true when a mapping
+// was found.
 func applyMapType(prog *Program, p *Schema, key string) bool {
 	mappedType, mappedFormat := MapType(prog, key)
 	if mappedType == "" {
@@ -578,7 +578,20 @@ func applyMapType(prog *Program, p *Schema, key string) bool {
 	if mappedFormat != "" {
 		p.Format = mappedFormat
 	}
+	applyMapTypeFlags(prog, p, key)
 	return true
+}
+
+// applyMapTypeFlags writes the flags of the map-types entry for key into p.
+func applyMapTypeFlags(prog *Program, p *Schema, key string) {
+	flags := prog.Config.MapTypeFlags[key]
+	if flags.Optional {
+		p.Optional = true
+	}
+	if flags.Nullable {
+		t := true
+		p.Nullable = &t
+	}
 }
 
 // genericMapTypeLookup checks if a generic type has a map-types override in the
@@ -711,7 +724,7 @@ func addFields(prog *Program, tagName string, ref Reference, fields []*ast.Field
 		if err != nil {
 			return err
 		}
-		if isRequired(prog, ref, f, tagName) {
+		if isRequired(prog, ref, f, prop, tagName) {
 			p.Required = append(p.Required, name)
 		}
 		p.Properties[name] = prop
