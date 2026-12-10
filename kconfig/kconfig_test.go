@@ -64,7 +64,17 @@ func TestParseMapTypes(t *testing.T) {
 		{
 			name:    "unknown flag",
 			in:      "a.Int int64 nulable",
-			wantErr: "map-types: \"nulable\" has no type",
+			wantErr: "map-types: \"nulable\" is not a flag",
+		},
+		{
+			name:    "unknown flag before an entry",
+			in:      "a.Int int64 nulable a.Str string",
+			wantErr: "map-types: \"nulable\" is not a flag",
+		},
+		{
+			name:    "entry without a type",
+			in:      "a.Int int64 a.Str",
+			wantErr: "map-types: \"a.Str\" has no type",
 		},
 	}
 

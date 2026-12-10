@@ -87,10 +87,13 @@ func parseMapTypes(c *docparse.Config, words []string) error {
 		c.MapTypeFlags = make(map[string]docparse.MapTypeFlags)
 	}
 	for i := 0; i < len(words); {
-		if i+1 >= len(words) {
-			return fmt.Errorf("map-types: %q has no type", words[i])
-		}
 		key := words[i]
+		if !strings.Contains(key, ".") {
+			return fmt.Errorf("map-types: %q is not a flag (optional, nullable) or a pkg.Type key", key)
+		}
+		if i+1 >= len(words) {
+			return fmt.Errorf("map-types: %q has no type", key)
+		}
 		c.MapTypes[key] = words[i+1]
 		i += 2
 
