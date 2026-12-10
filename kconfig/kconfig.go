@@ -102,7 +102,9 @@ func parseMapTypes(c *docparse.Config, words []string) error {
 			flags.Optional = flags.Optional || words[i] == "optional"
 			flags.Nullable = flags.Nullable || words[i] == "nullable"
 		}
-		if flags != (docparse.MapTypeFlags{}) {
+		if flags == (docparse.MapTypeFlags{}) {
+			delete(c.MapTypeFlags, key)
+		} else {
 			c.MapTypeFlags[key] = flags
 		}
 	}

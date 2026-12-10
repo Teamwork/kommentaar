@@ -62,6 +62,12 @@ func TestParseMapTypes(t *testing.T) {
 			},
 		},
 		{
+			name:      "a later declaration replaces the flags",
+			in:        "a.Int int64 optional nullable\nmap-types\n\ta.Int string",
+			wantTypes: map[string]string{"a.Int": "string"},
+			wantFlags: map[string]docparse.MapTypeFlags{},
+		},
+		{
 			name:    "unknown flag",
 			in:      "a.Int int64 nulable",
 			wantErr: "map-types: \"nulable\" is not a flag",
