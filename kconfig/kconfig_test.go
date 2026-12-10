@@ -117,7 +117,7 @@ func TestParseMapTypes(t *testing.T) {
 			wantFlags: map[string]docparse.MapTypeFlags{},
 		},
 		{
-			name:      "a later declaration's flags replace the earlier ones",
+			name:      "flags of a key repeated in one block replace the earlier ones",
 			in:        "a.Int int64 optional\n\ta.Int int64 nullable",
 			wantTypes: map[string]string{"a.Int": "int64"},
 			wantFlags: map[string]docparse.MapTypeFlags{"a.Int": {Nullable: true}},
