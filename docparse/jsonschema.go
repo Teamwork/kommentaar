@@ -93,14 +93,14 @@ func structToSchema(prog *Program, name, tagName string, ref Reference) (*Schema
 			return nil, fmt.Errorf("cannot parse %v: %v", ref.Lookup, err)
 		}
 
-		if isRequired(prog, ref, p.KindField, prop, tagName) {
-			schema.Required = append(schema.Required, name)
-		}
-
 		if prop == nil {
 			return nil, fmt.Errorf(
 				"structToSchema: prop is nil for field %#v in %#v",
 				name, ref.Lookup)
+		}
+
+		if isRequired(prog, ref, p.KindField, prop, tagName) {
+			schema.Required = append(schema.Required, name)
 		}
 
 		schema.Properties[name] = prop
